@@ -118,3 +118,40 @@ def test_long_summary_is_split_without_losing_any_names_or_percentages():
     assert ''.join(c for page in pages for part in page for c in part if not c.isspace()) == ''.join(
         c for part in paragraphs for c in part if not c.isspace()
     )
+
+
+@pytest.mark.skipif(not os.environ.get('GOLOS_TEST_SUMMARY_TEMPLATE'), reason='Set GOLOS_TEST_SUMMARY_TEMPLATE')
+def test_updated_slide_two_binds_all_reference_panels(tmp_path):
+    import json
+    from openpyxl import Workbook
+    from golos_mas.graph import create_graph
+    from golos_mas.template_render import N, content, xml
+
+    workbook = Workbook()
+    priority = workbook.active
+    priority.title = 'приоритет ноябрь 2026'
+    priority.append(['продукт', 'тема', 'кол-во сигналов', 'общий балл', 'статус для Summary'])
+    priority.append(['Продукт A', 'Ошибки подключения', 70, 11, 'Ожидается поставка'])
+    priority.append(['Продукт B', 'Задержки запуска', 30, 10, None])
+    detail = workbook.create_sheet('SW')
+    detail.append(['дата', 'источник', 'продукт', 'тема', 'сигнал'])
+    detail.append(['10.11.2026', 'Чат', 'Продукт A', 'Ошибки подключения', 70])
+    detail.append(['10.11.2026', 'Чат', 'Продукт B', 'Задержки запуска', 30])
+    path = tmp_path / 'book.xlsx'
+    workbook.save(path)
+    statuses = tmp_path / 'statuses.json'
+    statuses.write_text(json.dumps([{'product': 'Продукт B', 'topic': 'Задержки запуска',
+                                     'summary_text': 'Проверка у команды'}], ensure_ascii=False))
+    output = tmp_path / 'report.pptx'
+    create_graph().invoke({'workbook': str(path), 'template': os.environ['GOLOS_TEST_SUMMARY_TEMPLATE'],
+                           'statuses_json': str(statuses), 'output': str(output)})
+    with ZipFile(output) as deck:
+        slide = xml(deck.read('ppt/slides/slide2.xml'))
+        text = content(slide)
+        assert all(s in text for s in ('Тренды:', 'ТОП тем', '70% сигналов месяца', '30% сигналов месяца',
+                                      'Ожидается поставка', 'Проверка у команды', 'Все выпуски доступны'))
+        assert 'Данные выпуска' not in text and 'импортозамещения' not in text
+        badges = [s for s in slide.findall('.//p:spTree/p:sp', N) if content(s).strip() == 'высокое внимание']
+        assert len(badges) == 2
+        assert 'https://mapp.sberbank.ru/' in deck.read('ppt/slides/_rels/slide2.xml.rels').decode()
+        assert '825CFF' in deck.read('ppt/slides/slide2.xml').decode()

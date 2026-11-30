@@ -62,6 +62,7 @@ COLUMN_ALIASES = {
     'text': ('маскированный текст из источника',), 'likes': ('лайки',), 'signal': ('сигнал', 'сигналы'),
     'support': ('ответы поддержки',),
     'comment': ('комментарий', 'комментарии'),
+    'summary_status': ('статус для summary', 'статус митигации', 'статус'),
     'csat': ('csat',), 'csat_delta': ('дельта csat', 'динамика csat', 'изменение csat', 'csat дельта', 'δ csat', '∆ csat'),
     'opinion_score': ('промнение', 'про мнение'),
     'opinion_delta': ('дельта промнения', 'дельта промнение', 'дельта про мнения', 'динамика промнения', 'изменение промнения', 'промнение дельта', 'δ промнения', '∆ промнения'),
@@ -177,7 +178,7 @@ def sheet_rows(ws, kind, warnings=None, override=None, skipped_refs=None, raw_ws
         warnings.append(f'Лист {ws.title}: пропущено {len(skipped)} строк без продукта или темы (например: {examples})')
 
 
-def annotate_uncached_formulas(path,sheet_name,columns,topics,warnings,keys=('mau','count','signals_score','duration','impact','score','csat','csat_delta','opinion_score','opinion_delta','comment'),raw_workbook=None):
+def annotate_uncached_formulas(path,sheet_name,columns,topics,warnings,keys=('mau','count','signals_score','duration','impact','score','csat','csat_delta','opinion_score','opinion_delta','comment','summary_status'),raw_workbook=None):
     """Distinguish a truly empty field from a formula with no saved result."""
     relevant=[key for key in keys if columns.get(key) is not None]
     pending={t['row']:t for t in topics if any(t.get(key) is None for key in relevant)}

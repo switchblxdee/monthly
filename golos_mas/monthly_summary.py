@@ -127,6 +127,14 @@ class MonthlySummaryAgent:
 
         comparable_previous = [] if excluded_previous else previous
         themes, conclusion_products = self.conclusion(current, comparable_previous, total, paragraphs, drivers) if complete and total else ([], [])
+        trends = []
+        for theme in sorted(themes, key=lambda t: (-t['total'], t['theme']))[:3]:
+            percent = int(Fraction(theme['total'] * 100, total) + Fraction(1, 2))
+            name = textwrap.shorten(theme['theme'], width=105, placeholder='…')
+            line = f'«{name}» — {percent}% сигналов месяца.'
+            if theme.get('display_change'):
+                line += f" Динамика к прошлому месяцу: {theme['display_change']}."
+            trends.append({'text': line, 'current_rows': theme['current_rows'], 'previous_rows': theme['previous_rows']})
         facts = {'report_month': month, 'sources': {'actual': source_count, 'shown': shown_sources},
                  'products': {'actual': product_count, 'shown': shown_products},
                  'current_total': total, 'current_complete': complete, 'previous_total': baseline,
@@ -135,7 +143,7 @@ class MonthlySummaryAgent:
                  'current_inventory_rows': [ref(r) for r in current],
                  'excluded_detail_rows': excluded_detail, 'excluded_previous_rows': excluded_previous,
                  'previous_rows': [ref(r) for r in previous], 'driver_pool': driver_pool,
-                 'drivers': drivers, 'themes': themes, 'conclusion_products': conclusion_products,
+                 'drivers': drivers, 'themes': themes, 'conclusion_products': conclusion_products, 'trends': trends,
                  'paragraphs': paragraphs}
         refs = {(r['sheet'], r['row']): r for item in themes + conclusion_products for r in item['current_rows']}
         return {'monthly_summary': facts, 'narrative': '\n\n'.join(paragraphs),

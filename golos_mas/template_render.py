@@ -154,8 +154,19 @@ def cover(root,period,include_promises=False):
     return root
 
 def summary(root,state,paragraphs=None,overflow=False):
+    from .summary_layout import apply as apply_two_panel_summary, has_trends_panel
+
     tree=shapes(root)
     topics=state['topics']
+    high=[t for t in topics if t['zone']=='высокое внимание']
+    high.sort(key=lambda t: (-int(t['count']) if valid_signal(t.get('count')) else 1, -t['score']))
+    facts = state.get('monthly_summary', {})
+    overview = summary_overview(root)
+    paragraphs = paragraphs or facts.get('paragraphs')
+    if has_trends_panel(root) and paragraphs:
+        replace_summary_paragraphs(overview, paragraphs, SUMMARY_MIN_FONT if overflow else None)
+        return apply_two_panel_summary(root, overview, facts, high)
+
     counts={z:sum(t['zone']==z for t in topics) for z in ('высокое внимание','потенциальный риск','наблюдение','UX')}
     coverage=state.get('coverage',{})
     priority_sheet=str(state.get('current_sheet') or 'приоритеты')
@@ -166,9 +177,7 @@ def summary(root,state,paragraphs=None,overflow=False):
         sheets=', '.join(state.get('detail_sheets') or []) or 'не указаны'
         text+=f" Детализация ({sheets}): строк: {coverage['detail_rows']}; сумма сигналов{qualifier}: {amount if amount is not None else 'нет данных'} (строк с числом: {coverage['numeric_signal_rows']}); указано источников: {coverage['distinct_named_sources']}."
         if coverage.get('possible_duplicate_groups'): text+=' Есть возможные повторы.'
-    overview = summary_overview(root)
-    paragraphs = paragraphs or state.get('monthly_summary', {}).get('paragraphs') or [text]
-    replace_summary_paragraphs(overview, paragraphs, SUMMARY_MIN_FONT if overflow else None)
+    replace_summary_paragraphs(overview, paragraphs or [text], SUMMARY_MIN_FONT if overflow else None)
     for sp in list(tree):
         if sp.tag!=f'{{{P}}}sp': continue
         txt=content(sp)
@@ -180,8 +189,6 @@ def summary(root,state,paragraphs=None,overflow=False):
             tree.remove(sp)
     table=root.find('.//a:tbl',N)
     rows=table.findall('a:tr',N)
-    high=[t for t in topics if t['zone']=='высокое внимание']
-    high.sort(key=lambda t: (-int(t['count']) if valid_signal(t.get('count')) else 1, -t['score']))
     for index,row in enumerate(rows[1:]):
         cells=row.findall('a:tc',N)
         if index < len(high):
@@ -734,8 +741,8 @@ def make_deck(template, output, state):
         relsource=f'ppt/slides/_rels/slide{template_no}.xml.rels'
         if relsource in src:
             rels=filtered_rels(src[relsource],True)
-            if template_no==12:
-                # Keep only the known M-App link attached to the template's detail widget.
+            if template_no in (2, 12):
+                # Keep the M-App link when the generated slide retains its widget.
                 for relation in xml(src[relsource]):
                     if (relation.get('Type','').endswith('/hyperlink') and relation.get('TargetMode')=='External'
                         and relation.get('Target','').startswith('https://mapp.sberbank.ru/')):
@@ -754,7 +761,7 @@ def make_deck(template, output, state):
             for parent in slide.iter():
                 for child in list(parent):
                     rid=child.get(f'{{{R}}}id')
-                    if rid and rid not in valid and child.tag.split('}')[-1] in ('tags','hlinkClick','hlinkHover'):
+                    if rid is not None and rid not in valid and child.tag.split('}')[-1] in ('tags','hlinkClick','hlinkHover'):
                         parent.remove(child)
             out[target]=serial(slide)
             out[rel_path(target)]=serial(rels)

@@ -7,7 +7,7 @@ from .agents import norm
 CONTROLS={'aibolit','promise_monitor','pain_candidate','backlog'}
 MITIGATIONS={'done','analysis','release','limitations'}
 RECURRENCE={'new','two','long','resumed'}
-FIELDS={'product','topic','controls','mitigation','deadline','version','promnenie','after_close','recurrence'}
+FIELDS={'product','topic','controls','mitigation','deadline','version','promnenie','after_close','recurrence','summary_text'}
 
 class StatusAgent:
     def __call__(self,state):
@@ -29,7 +29,7 @@ class StatusAgent:
             if record.get('mitigation') is not None and (not isinstance(record['mitigation'],str) or record['mitigation'] not in MITIGATIONS): raise ValueError(f'Статус {i}: недопустимая mitigation')
             for field in ('promnenie','after_close'):
                 if field in record and not isinstance(record[field],bool): raise ValueError(f'Статус {i}: {field} должен быть boolean')
-            for field in ('deadline','version'):
+            for field in ('deadline','version','summary_text'):
                 if field in record and not isinstance(record[field],str): raise ValueError(f'Статус {i}: {field} должен быть строкой')
             bykey[key]=(i,record)
         counts=Counter((norm(t['product']),norm(t['topic'])) for t in state['topics'])
