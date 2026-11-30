@@ -61,17 +61,102 @@ def position(el):
 
 def shapes(root): return root.find('.//p:spTree',N)
 
+SUMMARY_CONTINUATION = (350000, 876000, 11400000, 5550000)
+SUMMARY_MIN_FONT = 1100
+
+
+def summary_overview(root):
+    overview = next((sp for sp in root.findall('.//p:sp', N)
+                     if 'sberf1 проанализировал' in ' '.join(content(sp).casefold().split())), None)
+    if overview is None:
+        raise ValueError('В шаблоне не найден верхний текстовый блок Summary')
+    return overview
+
+
+def summary_pages(root, paragraphs):
+    if not paragraphs:
+        return [[]]
+    ext = summary_overview(root).find('p:spPr/a:xfrm/a:ext', N)
+
+    def dimensions(cx, cy):
+        # Reserve vertical space for the paragraph spacing and font substitution.
+        chars = max(1, int((cx / 12700 - 20) / (11 * .59)))
+        lines = max(2, (cy / 12700 - 12) / (11 * 1.27))
+        return chars, lines
+
+    width, capacity = dimensions(int(ext.get('cx')), int(ext.get('cy')))
+    pages = [[]]
+    used = 0
+    for paragraph in paragraphs:
+        rest = paragraph
+        while rest:
+            lines = textwrap.wrap(rest, width=width, break_on_hyphens=False)
+            cost = len(lines) + .3
+            if cost <= capacity - used:
+                pages[-1].append(rest)
+                used += cost
+                break
+            if not pages[-1]:
+                cut = len(' '.join(lines[:int(capacity - .3)]))
+                # Keep the exact text, splitting long tokens only when a page cannot fit them.
+                boundary = rest.rfind(' ', 0, cut + 1)
+                cut = boundary if boundary > cut // 2 else cut
+                pages[-1].append(rest[:cut].rstrip())
+                rest = rest[cut:].lstrip()
+            pages.append([])
+            width, capacity = dimensions(*SUMMARY_CONTINUATION[2:])
+            used = 0
+    return [page for page in pages if page]
+
+
+def replace_summary_paragraphs(shape, paragraphs, font_size=None):
+    body = shape.find('p:txBody', N)
+    prototype = body.find('a:p', N)
+    for paragraph in body.findall('a:p', N):
+        body.remove(paragraph)
+    for value in paragraphs:
+        holder = ET.Element(f'{{{P}}}sp')
+        temporary = ET.SubElement(holder, f'{{{P}}}txBody')
+        paragraph = copy.deepcopy(prototype)
+        temporary.append(paragraph)
+        replace_text(holder, value)
+        if font_size is not None:
+            for prop in paragraph.findall('.//a:rPr', N):
+                prop.set('sz', str(font_size))
+        body.append(paragraph)
+    properties = body.find('a:bodyPr', N)
+    for child in list(properties):
+        if child.tag.rsplit('}', 1)[-1] in ('spAutoFit', 'noAutofit', 'normAutofit'):
+            properties.remove(child)
+    ET.SubElement(properties, f'{{{A}}}normAutofit')
+
+
+def summary_continuation(root, paragraphs):
+    tree = shapes(root)
+    overview = copy.deepcopy(summary_overview(root))
+    title = next(sp for sp in tree.findall('p:sp', N) if content(sp).strip() == 'Summary')
+    for child in list(tree):
+        if child is not title and child.tag.rsplit('}', 1)[-1] not in ('nvGrpSpPr', 'grpSpPr', 'extLst'):
+            tree.remove(child)
+    replace_text(title, 'Summary · продолжение')
+    transform = overview.find('p:spPr/a:xfrm', N)
+    x, y, cx, cy = SUMMARY_CONTINUATION
+    transform.find('a:off', N).attrib.update(x=str(x), y=str(y))
+    transform.find('a:ext', N).attrib.update(cx=str(cx), cy=str(cy))
+    replace_summary_paragraphs(overview, paragraphs, SUMMARY_MIN_FONT)
+    tree.insert(list(tree).index(title) + 1, overview)
+    return root
+
 def cover(root,period,include_promises=False):
     for sp in root.findall('.//p:sp',N):
         if 'октябрь 2026' in content(sp).lower(): replace_text(sp,period)
         elif 'мониторинг обещаний' in content(sp).lower(): replace_text(sp,'+ мониторинг обещаний' if include_promises else 'Мониторинг обратной связи')
     return root
 
-def summary(root,state):
+def summary(root,state,paragraphs=None,overflow=False):
     tree=shapes(root)
     topics=state['topics']
     counts={z:sum(t['zone']==z for t in topics) for z in ('высокое внимание','потенциальный риск','наблюдение','UX')}
-    group=root.find('.//p:grpSp',N)
     coverage=state.get('coverage',{})
     priority_sheet=str(state.get('current_sheet') or 'приоритеты')
     text=f"Период: {state['period']}. Тем в листе «{priority_sheet}»: {len(topics)}. Продуктов: {len({product_key(t['product']) for t in topics})}. Высокое внимание: {counts['высокое внимание']}; потенциальный риск: {counts['потенциальный риск']}; наблюдение: {counts['наблюдение']}; UX: {counts['UX']}."
@@ -81,16 +166,18 @@ def summary(root,state):
         sheets=', '.join(state.get('detail_sheets') or []) or 'не указаны'
         text+=f" Детализация ({sheets}): строк: {coverage['detail_rows']}; сумма сигналов{qualifier}: {amount if amount is not None else 'нет данных'} (строк с числом: {coverage['numeric_signal_rows']}); указано источников: {coverage['distinct_named_sources']}."
         if coverage.get('possible_duplicate_groups'): text+=' Есть возможные повторы.'
-    for sp in group.findall('.//p:sp',N):
-        if content(sp): replace_text(sp,text)
+    overview = summary_overview(root)
+    paragraphs = paragraphs or state.get('monthly_summary', {}).get('paragraphs') or [text]
+    replace_summary_paragraphs(overview, paragraphs, SUMMARY_MIN_FONT if overflow else None)
     for sp in list(tree):
         if sp.tag!=f'{{{P}}}sp': continue
         txt=content(sp)
         if txt.startswith('Тренды:'):
-            status_note='Статусы подключены' if any(t.get('status_record') for t in topics) else 'Статусы не предоставлены'
-            promise_note='реестр обещаний подключён' if state.get('promise_report') is not None else 'реестр обещаний не предоставлен'
-            replace_text(sp,state.get('narrative') or f'{status_note}; {promise_note}.')
-        elif txt.startswith('Все выпуски') or txt.startswith('Не забыть'): tree.remove(sp)
+            replace_text(sp, 'Данные выпуска' if txt.strip() == 'Тренды:' else text)
+        elif txt.startswith('зависимость от импортозамещения'):
+            replace_text(sp,text)
+        elif txt.startswith('Все выпуски') or txt.startswith('Не забыть') or txt.strip() == 'высокое внимание':
+            tree.remove(sp)
     table=root.find('.//a:tbl',N)
     rows=table.findall('a:tr',N)
     high=[t for t in topics if t['zone']=='высокое внимание']
@@ -581,7 +668,12 @@ def make_deck(template, output, state):
     toc_groups[PROMISES_SECTION]=[{'product':'Статистика и переносы'}] if report else []
     toc_pages=contents_cards(toc_groups);spans={}
     high_count=len({product_key(t['product']) for t in state['topics'] if t['zone']=='высокое внимание'})
-    plans=[(1,lambda r:cover(r,state['period'],bool(report))),(2,lambda r:summary(r,state))]
+    paragraphs = state.get('monthly_summary', {}).get('paragraphs', [])
+    text_pages = summary_pages(xml(src['ppt/slides/slide2.xml']), paragraphs)
+    plans=[(1,lambda r:cover(r,state['period'],bool(report))),
+           (2,lambda r:summary(r,state,text_pages[0],len(text_pages)>1))]
+    for part in text_pages[1:]:
+        plans.append((2,lambda r, part=part:summary_continuation(r, part)))
     for i,cards in enumerate(toc_pages,1):
         plans.append((3,lambda r,cards=cards,i=i:contents_slide(r,cards,spans,i,len(toc_pages),high_count)))
     plans.append((4,lambda r:r))

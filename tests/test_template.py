@@ -245,12 +245,13 @@ def test_model_matching_quote_selection_and_summary_run_together(tmp_path):
     t=state['topics'][0]
     assert t['match_method']=='gigachat' and t['quote_selection']=='gigachat'
     assert t['quotes'][0]['row']==3 and t['signal_sum']==12
-    assert state['narrative_sources']==[{'sheet':'P','row':2,'previous_sheet':'Old','previous_row':2}]
-    assert len(model.calls)==3 and state['date_filter']['other_month_rows']==1
+    assert state['monthly_summary']['current_signal_rows']==[{'sheet':'прочее','row':2},{'sheet':'прочее','row':3}]
+    assert state['monthly_summary']['previous_rows']==[{'sheet':'Old','row':2}]
+    assert len(model.calls)==2 and state['date_filter']['other_month_rows']==1
     with ZipFile(out) as deck:
         slides=b''.join(deck.read(n) for n in deck.namelist() if n.startswith('ppt/slides/slide') and n.endswith('.xml')).decode()
         assert 'Второй отзыв' in slides and 'Первый отзыв' not in slides and 'Прошлый месяц' not in slides
-        assert 'ВЫДУМАНН' not in slides and 'изменение: +100%' in slides
+        assert 'ВЫДУМАНН' not in slides and '+100% к прошлому месяцу' in slides
 
 @pytest.mark.skipif(not os.environ.get('GOLOS_TEST_TEMPLATE'), reason='Set GOLOS_TEST_TEMPLATE to the original example deck')
 def test_model_outage_preserves_exact_evidence_and_leaves_unverified_matches_out(tmp_path):
@@ -414,10 +415,11 @@ def test_grounded_summary_on_slide_has_traceable_previous_period(tmp_path):
     old=w.create_sheet('Old');old.append(['владелец','продукт','тема','кол-во сигналов']);old.append(['Команда','Продукт','Проблема',35])
     path=tmp_path/'i.xlsx';w.save(path);out=tmp_path/'o.pptx'
     state=create_graph(Model(),agentic=False).invoke({'workbook':str(path),'template':os.environ['GOLOS_TEST_TEMPLATE'],'current_sheet':'P','previous_sheet':'Old','period':'месяц','output':str(out)})
-    assert state['narrative_sources']==[{'sheet':'P','row':2,'previous_sheet':'Old','previous_row':2}]
+    assert state['monthly_summary']['previous_rows']==[{'sheet':'Old','row':2}]
+    assert state['monthly_summary']['delta'] is None
     with ZipFile(out) as deck:
         summary=deck.read('ppt/slides/slide2.xml').decode()
-        assert 'изменение: +100%' in summary and '999999' not in summary
+        assert 'Число сигналов не определено' in summary and '999999' not in summary
 
 @pytest.mark.skipif(not os.environ.get('GOLOS_TEST_TEMPLATE'), reason='Set GOLOS_TEST_TEMPLATE to the original example deck')
 def test_short_quotes_share_slide_and_all_selected_evidence_is_rendered(tmp_path):

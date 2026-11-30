@@ -163,7 +163,8 @@ def sheet_rows(ws, kind, warnings=None, override=None, skipped_refs=None, raw_ws
                 if skipped_refs is not None:
                     missing=[key for key in ('product','topic') if not norm(val(key))]
                     skipped_refs.append({'sheet':ws.title,'row':index,'kind':kind,'missing_fields':missing,
-                                         '_empty_key_fields':[key for key in missing if val(key) is None]})
+                                         '_empty_key_fields':[key for key in missing if val(key) is None],
+                                         '_detail_month':month_of(val('date')) if kind=='detail' else None})
             continue
         record = {k: val(k) for k in columns}
         record['sheet'], record['row'] = ws.title, index
@@ -317,6 +318,11 @@ class ExcelAgent:
             if raw_workbook is not None: raw_workbook.close()
             wb.close()
         annotate_skipped_key_formulas(path,skipped_rows,columns_by_sheet,warnings)
+        skipped_detail = []
+        for row in skipped_rows:
+            row_month = row.pop('_detail_month', None)
+            if row['kind']=='detail' and (not target or row_month in (None, target)):
+                skipped_detail.append({'sheet':row['sheet'],'row':row['row']})
         date_filter=None
         if target:
             kept=[];unknown=[];other=[]
@@ -327,7 +333,8 @@ class ExcelAgent:
                 else: other.append({'sheet':record['sheet'],'row':record['row'],'month':month})
             if unknown: warnings.append(f'Исключено {len(unknown)} записей: дата отсутствует или не распознана')
             date_filter={'report_month':target,'kept_rows':len(kept),'other_month_rows':len(other),
-                         'unknown_date_rows':len(unknown),'other_month_references':other,'unknown_date_references':unknown}
+                         'unknown_date_rows':len(unknown),'other_month_references':other,'unknown_date_references':unknown,
+                         'skipped_detail_references':skipped_detail}
             signals=kept
         else:
             months=sorted({m for r in signals if (m:=month_of(r.get('date')))})

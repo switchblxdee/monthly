@@ -28,7 +28,8 @@ def test_cli_configures_model_and_processes_selected_evidence(tmp_path):
     assert audit['topics'][0]['quote_selection']=='gigachat' and audit['topics'][0]['quotes'][0]['row']==2
     quote=audit['topics'][0]['quotes'][0]
     assert quote['likes']==7 and quote['likes_for_ordering']==7 and quote['signal']==8
-    assert audit['narrative_sources']==[{'sheet':'P','row':2}]
+    assert audit['monthly_summary']['current_signal_rows'] == [{'sheet':'SW','row':2}]
+    assert audit['monthly_summary']['current_total'] == 8
 
 
 def test_cli_rejects_ignored_endpoint_before_model_request_or_report_write(tmp_path):

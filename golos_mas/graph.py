@@ -3,7 +3,8 @@ from pathlib import Path
 import os
 import tempfile
 from langgraph.graph import StateGraph, START, END
-from .agents import ExcelAgent, AnalyticsAgent, EvidenceAgent, QuoteSelectionAgent, QuoteLimitAgent, CoverageAgent, NarrativeAgent
+from .agents import ExcelAgent, AnalyticsAgent, EvidenceAgent, QuoteSelectionAgent, QuoteLimitAgent, CoverageAgent
+from .monthly_summary import MonthlySummaryAgent
 from .render import PresentationAgent
 from .template_render import TemplatePresentationAgent
 from .quality import QualityAgent
@@ -46,6 +47,7 @@ class ReportState(TypedDict, total=False):
     warnings: list[str]
     narrative: str
     narrative_sources: list[dict[str, Any]]
+    monthly_summary: dict[str, Any]
     slide_count: int
     source_inventory: dict[str, Any]
     agent_decisions: list[dict[str, Any]]
@@ -101,7 +103,7 @@ def create_graph(llm=None, use_model_quotes=False, use_model_matching=False, max
             raise ValueError('Для агентного режима модель должна поддерживать bind_tools')
         return create_agent_team(llm, use_model_quotes, use_model_matching, max_quote_candidates)
     graph=StateGraph(ReportState)
-    for name,agent in [('excel',ExcelAgent()),('source_inventory',SourceInventory()),('prioritization',PrioritizationAgent()),('topic_mapping',TopicMappingAgent()),('semantic_matching',SemanticMatchingAgent(llm,use_model_matching)),('analytics',AnalyticsAgent()),('matching_review',ToolReviewAgent(llm,'matching',retry_allowed=use_model_matching)),('statuses',StatusAgent()),('promises',PromisesAgent()),('evidence',EvidenceAgent()),('quote_selection',QuoteSelectionStage(llm,use_model_quotes,max_quote_candidates)),('evidence_review',ToolReviewAgent(llm,'evidence',allow_text=use_model_quotes,retry_allowed=use_model_quotes)),('quote_limit',QuoteLimitAgent()),('coverage',CoverageAgent()),('narrative',NarrativeAgent(llm)),('presentation',SelectPresentationAgent()),('quality',QualityAgent()),('publish',PublishAgent())]:
+    for name,agent in [('excel',ExcelAgent()),('source_inventory',SourceInventory()),('prioritization',PrioritizationAgent()),('topic_mapping',TopicMappingAgent()),('semantic_matching',SemanticMatchingAgent(llm,use_model_matching)),('analytics',AnalyticsAgent()),('matching_review',ToolReviewAgent(llm,'matching',retry_allowed=use_model_matching)),('statuses',StatusAgent()),('promises',PromisesAgent()),('evidence',EvidenceAgent()),('quote_selection',QuoteSelectionStage(llm,use_model_quotes,max_quote_candidates)),('evidence_review',ToolReviewAgent(llm,'evidence',allow_text=use_model_quotes,retry_allowed=use_model_quotes)),('quote_limit',QuoteLimitAgent()),('coverage',CoverageAgent()),('narrative',MonthlySummaryAgent()),('presentation',SelectPresentationAgent()),('quality',QualityAgent()),('publish',PublishAgent())]:
         graph.add_node(name,agent)
     graph.add_edge(START,'excel')
     for left,right in [('excel','source_inventory'),('source_inventory','prioritization'),('prioritization','topic_mapping'),('topic_mapping','semantic_matching'),('semantic_matching','analytics'),('analytics','matching_review'),('statuses','promises'),('promises','evidence'),('evidence','quote_selection'),('quote_selection','evidence_review'),('quote_limit','coverage'),('coverage','narrative'),('narrative','presentation'),('presentation','quality'),('quality','publish'),('publish',END)]:
@@ -145,7 +147,7 @@ def create_agent_team(llm, use_model_quotes=False, use_model_matching=False, max
             ('select_quotes', 'Выбрать цитаты из исходных обращений.', choose_quotes),
             ('apply_quote_limit', 'Применить ограничение числа цитат.', QuoteLimitAgent()),
             ('calculate_coverage', 'Рассчитать полноту и происхождение данных.', CoverageAgent()),
-            ('prepare_summary', 'Подготовить сводку по подтверждённым темам.', NarrativeAgent(llm))],
+            ('prepare_summary', 'Подготовить сводку по подтверждённым темам.', MonthlySummaryAgent())],
             [('retry_quotes', 'Повторить выбор цитат, если необходимо; используй до ограничения цитат.', retry_quotes, ['select_quotes'], ['apply_quote_limit'])] if use_model_quotes else []),
         ReportWorker(llm, 'presentation', 'собери, проверь и сохрани готовую презентацию', [
             ('build_presentation', 'Создать временную презентацию по шаблону и данным отчёта.', SelectPresentationAgent()),

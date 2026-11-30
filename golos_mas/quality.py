@@ -84,6 +84,4 @@ class QualityAgent:
             status=t.get('status_record',{})
             if len(status.get('deadline',''))+len(status.get('version',''))>25:
                 warnings.append(f"{t['sheet']}!{t['row']}: длинные срок или версия могут не поместиться на слайде")
-        if len(str(state.get('narrative') or ''))>450:
-            warnings.append('Сводка модели может не поместиться на слайде; проверьте визуально')
         return {'warnings':warnings}
