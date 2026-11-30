@@ -95,22 +95,26 @@ def test_repeated_contents_cards_keep_group_number(tmp_path):
 def test_product_name_normalization_is_consistent_in_summary_and_contents(tmp_path):
     w=Workbook();s=w.active;s.title='P';s.append(['владелец','продукт','тема','общий балл'])
     s.append(['Команда','Продукт Ё','Ошибка 1',9]);s.append(['Команда','  продукт   Е  ','Ошибка 2',9])
+    d=w.create_sheet('SW');d.append(['продукт','тема','сигнал'])
+    for _, product, topic, _ in s.iter_rows(min_row=2,values_only=True): d.append([product,topic,1])
     book=tmp_path/'input.xlsx';w.save(book);out=tmp_path/'out.pptx'
-    create_graph().invoke({'workbook':str(book),'template':os.environ['GOLOS_TEST_TEMPLATE'],'current_sheet':'P','period':'ноябрь','output':str(out)})
+    state=create_graph().invoke({'workbook':str(book),'template':os.environ['GOLOS_TEST_TEMPLATE'],'current_sheet':'P','period':'ноябрь','output':str(out)})
     with ZipFile(out) as deck:
         summary=deck.read('ppt/slides/slide2.xml').decode();toc=deck.read('ppt/slides/slide3.xml').decode()
-        assert 'Продуктов: 1' in summary and 'Продуктов с темами высокого внимания: 1' in toc
+        assert state['monthly_summary']['products']['actual']==1 and 'Тренды:' in summary and 'Продуктов с темами высокого внимания: 1' in toc
         assert 'Продукт Ё' in toc and 'продукт   Е' not in toc
 
 @pytest.mark.skipif(not os.environ.get('GOLOS_TEST_TEMPLATE'), reason='Set GOLOS_TEST_TEMPLATE to the original example deck')
 def test_high_attention_product_count_is_unique_across_owners(tmp_path):
     w=Workbook();s=w.active;s.title='P';s.append(['владелец','продукт','тема','общий балл'])
     s.append(['Команда A','Портал ДИ','Проблема 1',9]);s.append(['Команда B','Портал ДИ','Проблема 2',9])
+    d=w.create_sheet('SW');d.append(['продукт','тема','сигнал'])
+    for _, product, topic, _ in s.iter_rows(min_row=2,values_only=True): d.append([product,topic,1])
     book=tmp_path/'input.xlsx';w.save(book);out=tmp_path/'out.pptx'
     state=create_graph().invoke({'workbook':str(book),'template':os.environ['GOLOS_TEST_TEMPLATE'],'current_sheet':'P','period':'ноябрь','output':str(out)})
     with ZipFile(out) as deck:
         summary=deck.read('ppt/slides/slide2.xml').decode();toc=deck.read('ppt/slides/slide3.xml').decode()
-        assert 'Продуктов: 1' in summary and 'Продуктов с темами высокого внимания: 1' in toc
+        assert state['monthly_summary']['products']['actual']==1 and 'Тренды:' in summary and 'Продуктов с темами высокого внимания: 1' in toc
         assert 'Команда A' in toc and 'Команда B' in toc
     assert any('нескольких владельцев' in warning for warning in state['warnings'])
 
@@ -373,7 +377,9 @@ def test_summary_qualifies_partial_detail_sum(tmp_path):
     assert state['coverage']['numeric_signal_rows']==1 and state['coverage']['invalid_signal_rows']==1
     with ZipFile(out) as deck:
         summary=deck.read('ppt/slides/slide2.xml').decode()
-        assert 'Детализация (SW): строк: 2' in summary and 'сумма сигналов (неполная): 3 (строк с числом: 1)' in summary
+        assert 'По учтённым строкам зафиксировано' in summary
+        assert not state['monthly_summary']['current_complete']
+        assert state['monthly_summary']['current_total']==3
 
 @pytest.mark.skipif(not os.environ.get('GOLOS_TEST_TEMPLATE'), reason='Set GOLOS_TEST_TEMPLATE to the original example deck')
 def test_detail_uses_original_icons_and_accessible_descriptions(tmp_path):

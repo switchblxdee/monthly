@@ -1,12 +1,39 @@
 """Bind the editable, two-panel Summary introduced in the 4445 template."""
 import copy
+from importlib.resources import files
 import re
 import textwrap
 import xml.etree.ElementTree as ET
 
 from .agents import valid_signal
 from .detail_widgets import paragraph_lines
-from .template_render import A, N, content, replace_summary_paragraphs, replace_text, shapes
+from .template_render import A, CT, N, PR, R, content, replace_summary_paragraphs, replace_text, serial, shapes, xml
+
+
+def install_summary_layout(parts):
+    slide_part = 'ppt/slides/slide2.xml'
+    if has_trends_panel(xml(parts[slide_part])):
+        return
+
+    assets = files('golos_mas').joinpath('assets')
+    parts[slide_part] = assets.joinpath('summary-slide.xml').read_bytes()
+    arrow = 'ppt/media/golos-summary-arrow.svg'
+    parts[arrow] = assets.joinpath('summary-arrow.svg').read_bytes()
+
+    rels_part = 'ppt/slides/_rels/slide2.xml.rels'
+    rels = xml(parts[rels_part])
+    for relation in list(rels):
+        if not relation.get('Type', '').endswith('/slideLayout'):
+            rels.remove(relation)
+    ET.SubElement(rels, f'{{{PR}}}Relationship', {'Id': 'rIdSummaryArrow', 'Type': R + '/image',
+                  'Target': '../media/golos-summary-arrow.svg'})
+    ET.SubElement(rels, f'{{{PR}}}Relationship', {'Id': 'rIdSummaryMApp', 'Type': R + '/hyperlink',
+                  'Target': 'https://mapp.sberbank.ru/sberf1/page/40327', 'TargetMode': 'External'})
+    parts[rels_part] = serial(rels)
+
+    types = xml(parts['[Content_Types].xml'])
+    ET.SubElement(types, f'{{{CT}}}Override', {'PartName': '/' + arrow, 'ContentType': 'image/svg+xml'})
+    parts['[Content_Types].xml'] = serial(types)
 
 
 def has_trends_panel(root):
@@ -108,7 +135,7 @@ def score_text(topic):
     score = int(topic['score'])
     value = topic.get('count')
     if not valid_signal(value):
-        return f'(балл {score}/12, сигналов нет данных)'
+        return f'(балл {score}/12, сигналов: нет данных)'
     value = int(value)
     ending = value % 10 if not 11 <= value % 100 <= 14 else 0
     word = {1: 'сигнал', 2: 'сигнала', 3: 'сигнала', 4: 'сигнала'}.get(ending, 'сигналов')
@@ -161,7 +188,7 @@ def apply(root, overview, facts, topics):
     format_overview(overview)
     trends = [item['text'] for item in facts.get('trends', [])]
     body = next(sp for sp in shapes(root).findall('p:sp', N)
-                if content(sp).casefold().startswith('зависимость от импортозамещения'))
+                if content(sp).casefold().startswith(('текст трендов', 'зависимость от импортозамещения')))
     replace_summary_paragraphs(body, trends or ['Недостаточно данных для оценки трендов.'], 1100)
     table_with_zone_badges(root, topics[:3])
     return root

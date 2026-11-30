@@ -3,11 +3,13 @@ import json
 import os
 import tempfile
 from pathlib import Path
+from . import __version__
 from .graph import create_graph
 from .verify import file_sha256
 
 def main():
     p=argparse.ArgumentParser(description='Голос IT: сборка отчёта из XLSX')
+    p.add_argument('--version', action='version', version=f'golos-it {__version__}')
     p.add_argument('workbook'); p.add_argument('--current-sheet',help='Лист приоритетов; при отсутствии определяется по --report-month')
     previous=p.add_mutually_exclusive_group()
     previous.add_argument('--previous-sheet')

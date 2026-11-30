@@ -153,52 +153,15 @@ def cover(root,period,include_promises=False):
         elif 'мониторинг обещаний' in content(sp).lower(): replace_text(sp,'+ мониторинг обещаний' if include_promises else 'Мониторинг обратной связи')
     return root
 
-def summary(root,state,paragraphs=None,overflow=False):
-    from .summary_layout import apply as apply_two_panel_summary, has_trends_panel
+def summary(root, state, paragraphs=None, overflow=False):
+    from .summary_layout import apply as apply_two_panel_summary
 
-    tree=shapes(root)
-    topics=state['topics']
-    high=[t for t in topics if t['zone']=='высокое внимание']
+    facts = state['monthly_summary']
+    high = [t for t in state['topics'] if t['zone'] == 'высокое внимание']
     high.sort(key=lambda t: (-int(t['count']) if valid_signal(t.get('count')) else 1, -t['score']))
-    facts = state.get('monthly_summary', {})
     overview = summary_overview(root)
-    paragraphs = paragraphs or facts.get('paragraphs')
-    if has_trends_panel(root) and paragraphs:
-        replace_summary_paragraphs(overview, paragraphs, SUMMARY_MIN_FONT if overflow else None)
-        return apply_two_panel_summary(root, overview, facts, high)
-
-    counts={z:sum(t['zone']==z for t in topics) for z in ('высокое внимание','потенциальный риск','наблюдение','UX')}
-    coverage=state.get('coverage',{})
-    priority_sheet=str(state.get('current_sheet') or 'приоритеты')
-    text=f"Период: {state['period']}. Тем в листе «{priority_sheet}»: {len(topics)}. Продуктов: {len({product_key(t['product']) for t in topics})}. Высокое внимание: {counts['высокое внимание']}; потенциальный риск: {counts['потенциальный риск']}; наблюдение: {counts['наблюдение']}; UX: {counts['UX']}."
-    if coverage.get('detail_rows'):
-        amount=coverage.get('signal_sum')
-        qualifier=' (неполная)' if coverage.get('invalid_signal_rows') and amount is not None else ''
-        sheets=', '.join(state.get('detail_sheets') or []) or 'не указаны'
-        text+=f" Детализация ({sheets}): строк: {coverage['detail_rows']}; сумма сигналов{qualifier}: {amount if amount is not None else 'нет данных'} (строк с числом: {coverage['numeric_signal_rows']}); указано источников: {coverage['distinct_named_sources']}."
-        if coverage.get('possible_duplicate_groups'): text+=' Есть возможные повторы.'
-    replace_summary_paragraphs(overview, paragraphs or [text], SUMMARY_MIN_FONT if overflow else None)
-    for sp in list(tree):
-        if sp.tag!=f'{{{P}}}sp': continue
-        txt=content(sp)
-        if txt.startswith('Тренды:'):
-            replace_text(sp, 'Данные выпуска' if txt.strip() == 'Тренды:' else text)
-        elif txt.startswith('зависимость от импортозамещения'):
-            replace_text(sp,text)
-        elif txt.startswith('Все выпуски') or txt.startswith('Не забыть') or txt.strip() == 'высокое внимание':
-            tree.remove(sp)
-    table=root.find('.//a:tbl',N)
-    rows=table.findall('a:tr',N)
-    for index,row in enumerate(rows[1:]):
-        cells=row.findall('a:tc',N)
-        if index < len(high):
-            t=high[index]; status=t.get('status_record',{})
-            names={'done':'Выполнено','analysis':'На анализе','release':'Релиз','limitations':'Текущие ограничения'}
-            status_text=' '.join(filter(None,[names.get(status.get('mitigation'),''),status.get('version',''),status.get('deadline','')])) or 'нет данных'
-            values=[f"{t['product']}: {t['topic'][:170]}{'…' if len(t['topic'])>170 else ''}",f"{t['zone']} ({t['score']}/12, сигналов: {display_signal_count(t.get('count'))})",status_text]
-        else: values=['','','']
-        for cell,value in zip(cells,values): replace_text(cell,value)
-    return root
+    replace_summary_paragraphs(overview, paragraphs or facts['paragraphs'], SUMMARY_MIN_FONT if overflow else None)
+    return apply_two_panel_summary(root, overview, facts, high)
 
 ZONE_COLORS={'высокое внимание':'F44552','потенциальный риск':'F5A800','наблюдение':'AAB6C8'}
 ICON_DESCRIPTIONS={'new':'Новая тема','two':'Повторяется 2 месяца','long':'Повторяется 3 месяца или более','resumed':'Возобновилось обсуждение','aibolit':'АйболИТ+','backlog':'Бэклог команды','pain_candidate':'Кандидат на боль','promise_monitor':'Мониторинг обещаний','after_close':'Повтор после закрытия','done':'Выполнено','analysis':'На анализе','release':'Релиз','limitations':'Текущие ограничения','promnenie':'Упоминание в ПроМнении'}
@@ -659,6 +622,8 @@ def make_deck(template, output, state):
         visible=''.join((x.text or '') for x in slide.findall('.//a:t',N))
         if re.sub(r'\s+','',label).casefold() not in re.sub(r'\s+','',visible).casefold():
             raise ValueError(f'Шаблон не соответствует образцу: слайд {number} не содержит {label!r}')
+    from .summary_layout import install_summary_layout
+    install_summary_layout(src)
     legend=collect_legend(xml(src['ppt/slides/slide6.xml']))
     legend_rels=xml(src['ppt/slides/_rels/slide6.xml.rels'])
     legend_targets={r.get('Id'):r.get('Target') for r in legend_rels if r.get('Type','').endswith('/image')}

@@ -120,8 +120,10 @@ def test_long_summary_is_split_without_losing_any_names_or_percentages():
     )
 
 
-@pytest.mark.skipif(not os.environ.get('GOLOS_TEST_SUMMARY_TEMPLATE'), reason='Set GOLOS_TEST_SUMMARY_TEMPLATE')
-def test_updated_slide_two_binds_all_reference_panels(tmp_path):
+@pytest.mark.parametrize('template_env', ['GOLOS_TEST_TEMPLATE', 'GOLOS_TEST_SUMMARY_TEMPLATE'])
+def test_updated_slide_two_binds_all_reference_panels(tmp_path, template_env):
+    if not os.environ.get(template_env):
+        pytest.skip(f'Set {template_env}')
     import json
     from openpyxl import Workbook
     from golos_mas.graph import create_graph
@@ -143,7 +145,7 @@ def test_updated_slide_two_binds_all_reference_panels(tmp_path):
     statuses.write_text(json.dumps([{'product': 'Продукт B', 'topic': 'Задержки запуска',
                                      'summary_text': 'Проверка у команды'}], ensure_ascii=False))
     output = tmp_path / 'report.pptx'
-    create_graph().invoke({'workbook': str(path), 'template': os.environ['GOLOS_TEST_SUMMARY_TEMPLATE'],
+    create_graph().invoke({'workbook': str(path), 'template': os.environ[template_env],
                            'statuses_json': str(statuses), 'output': str(output)})
     with ZipFile(output) as deck:
         slide = xml(deck.read('ppt/slides/slide2.xml'))
