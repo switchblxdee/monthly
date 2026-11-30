@@ -10,7 +10,8 @@ from pathlib import Path
 from datetime import date, datetime
 from openpyxl import load_workbook
 from openpyxl.utils.cell import column_index_from_string
-from .periods import parse_month, previous_month, discover_priority_sheet, dated_priority_months, format_period
+from .periods import parse_month, previous_month, discover_priority_sheet, dated_priority_months, format_period, priority_sheet_period
+from .source_inventory import compatible_owner
 
 
 def norm(x):
@@ -227,17 +228,26 @@ class ExcelAgent:
         try:
             schema=load_schema_config(state.get('schema_json'),wb.sheetnames)
             current=state.get('current_sheet');previous=state.get('previous_sheet')
-            if not target and (not current or (state.get('infer_period') and not state.get('period'))):
+            named_period = priority_sheet_period(current) if current else None
+            if target and named_period:
+                year, month = parse_month(target)
+                if named_period not in ((None, month), (year, month)):
+                    raise ValueError(f'Месяц в названии листа {current!r} не соответствует --report-month {target}')
+            infer_for_current = state.get('infer_period') and (named_period or not state.get('period'))
+            if not target and (not current or infer_for_current):
                 dates=set()
                 names=state.get('detail_sheets') or [n for n in wb.sheetnames if norm(n) in {'sh','si','sd','su','sw','прочее'}]
                 for name in names:
                     if name not in wb.sheetnames: continue
                     try: header,_,cols=resolve_columns(wb[name],schema.get(name))
                     except ValueError: continue
-                    index=cols.get('date')
-                    if index is None: continue
-                    for row in wb[name].iter_rows(min_row=header+1,max_col=index+1,values_only=True):
-                        if len(row)>index and (month:=month_of(row[index])): dates.add(month)
+                    date_index=cols.get('date')
+                    if date_index is None: continue
+                    product_index, topic_index = cols['product'], cols['topic']
+                    last_column = max(date_index, product_index, topic_index)
+                    for row in wb[name].iter_rows(min_row=header+1,max_col=last_column+1,values_only=True):
+                        if norm(row[product_index]) and norm(row[topic_index]) and (month:=month_of(row[date_index])):
+                            dates.add(month)
                 candidate_sheets = [current] if current else wb.sheetnames
                 candidate_months = dates | set(dated_priority_months(candidate_sheets))
                 for month in sorted(candidate_months, reverse=True):
@@ -250,6 +260,14 @@ class ExcelAgent:
                     break
                 if not target:
                     raise ValueError('Не удалось надёжно определить отчётный месяц по названиям листов и датам; укажите --report-month YYYY-MM')
+                if not current:
+                    _, month_number = parse_month(target)
+                    following = month_number % 12 + 1
+                    if any(priority_sheet_period(name) == (None, following) for name in candidate_sheets):
+                        raise ValueError(
+                            f'По детализации найден месяц {target}, но есть лист приоритетов за следующий '
+                            'месяц без года и без подтверждающих дат. Укажите --report-month YYYY-MM.'
+                        )
                 warnings.append(f'Отчётный месяц определён автоматически: {target}; проверьте выбранный период')
             if not current:
                 if not target: raise ValueError('Укажите --current-sheet или --report-month для поиска листа')
@@ -328,32 +346,39 @@ class AnalyticsAgent:
         byproduct = defaultdict(list)
         for product, topic in bykey:
             byproduct[product].append(topic)
-        old = {(norm(r['product']), norm(r['topic'])) for r in state['previous_topics']}
+        old = defaultdict(list)
+        for r in state['previous_topics']:
+            old[norm(r['product']), norm(r['topic'])].append(r)
         previous_supplied = bool(state.get('previous_sheet'))
         enriched, warnings = [], list(state.get('warnings', []))
         for source in state['topics']:
             t = dict(source); key = (norm(t['product']), norm(t['topic']))
             manual=state.get('topic_map',{}).get(key)
-            semantic=state.get('semantic_map',{}).get(key)
+            semantic=state.get('semantic_map',{}).get((t['sheet'], t['row']))
             t['matches']=[]
             t['match_keys']=[]
             t['match_method']='none'
+            def matching_rows(target):
+                return [r for r in bykey.get(target, []) if compatible_owner(t, r)]
+
             if manual or semantic:
                 targets=manual or semantic
                 if manual: t['mapping_source']=state.get('topic_map_json')
                 for target in targets:
-                    if target in bykey:
-                        t['matches'].extend(bykey[target]);t['match_keys'].append(target)
+                    records = bykey.get(target, []) if manual else matching_rows(target)
+                    if records:
+                        t['matches'].extend(records);t['match_keys'].append(target)
                     else:
                         warnings.append(f"{t['sheet']}!{t['row']}: запись карты тем не найдена в детализации")
                 if t['matches']: t['match_method']='explicit_mapping' if manual else 'gigachat'
-            elif key in bykey:
-                t['matches']=bykey[key];t['match_keys']=[key];t['match_method']='exact'
+            elif records := matching_rows(key):
+                t['matches']=records;t['match_keys']=[key];t['match_method']='exact'
             else:
-                candidate=similar_topic(key[1],byproduct[key[0]])
+                available = [label for label in byproduct[key[0]] if matching_rows((key[0], label))]
+                candidate=similar_topic(key[1],available)
                 if candidate:
                     similarity,matched=candidate
-                    t['matches']=bykey[(key[0],matched)];t['match_method']='similar';t['match_keys']=[(key[0],matched)]
+                    t['matches']=matching_rows((key[0],matched));t['match_method']='similar';t['match_keys']=[(key[0],matched)]
                     warnings.append(f"{t['sheet']}!{t['row']}: похожая формулировка ({similarity:.1%}); проверьте сопоставление")
             score = t['score']
             component_values=[t.get('signals_score'),t.get('duration'),t.get('impact')]
@@ -376,8 +401,9 @@ class AnalyticsAgent:
             elif any(v is not None for v in component_values):
                 warnings.append(f"{t['sheet']}!{t['row']}: неполные или некорректные баллы критериев")
             # Two snapshots establish at most consecutive presence, not longer history.
-            t['recurrence'] = ('есть в прошлом месяце' if key in old else 'нет в прошлом периоде') if previous_supplied else 'неизвестно'
-            if previous_supplied and key not in old and t.get('duration') in (2,4):
+            seen_before = any(compatible_owner(t, r) for r in old.get(key, []))
+            t['recurrence'] = ('есть в прошлом месяце' if seen_before else 'нет в прошлом периоде') if previous_supplied else 'неизвестно'
+            if previous_supplied and not seen_before and valid_signal(t.get('duration')) and t['duration'] >= 2:
                 warnings.append(f"{t['sheet']}!{t['row']}: длительность указывает на повторяемость, но точная тема не найдена в предыдущем периоде; проверьте формулировку и историю")
             if not t['matches']:
                 warnings.append(f"{t['sheet']}!{t['row']}: обращения не найдены по надёжному совпадению продукта и темы")
@@ -391,15 +417,19 @@ class AnalyticsAgent:
             enriched.append(t)
         claims=defaultdict(list)
         for item in enriched:
-            for claimed_key in item['match_keys']: claims[claimed_key].append(item)
-        for matched, claimants in claims.items():
+            for row_ref in dict.fromkeys((r['sheet'], r['row']) for r in item['matches']):
+                claims[row_ref].append(item)
+        ambiguous_groups = {}
+        for claimants in claims.values():
             if len(claimants)>1:
-                rows=', '.join(f"{x['sheet']}!{x['row']}" for x in claimants)
-                warnings.append(f'Неоднозначное сопоставление: записи детализации претендуют на несколько тем ({rows}); комментарии не подставлены')
-                for item in claimants:
-                    item['match_method']='ambiguous'
-                    item['matches']=[]
-                    item['signal_sum']=None
+                ambiguous_groups[tuple((t['sheet'], t['row']) for t in claimants)] = claimants
+        for locations, claimants in ambiguous_groups.items():
+            rows=', '.join(f'{sheet}!{row}' for sheet, row in locations)
+            warnings.append(f'Неоднозначное сопоставление: записи детализации претендуют на несколько тем ({rows}); комментарии не подставлены')
+            for item in claimants:
+                item['match_method']='ambiguous'
+                item['matches']=[]
+                item['signal_sum']=None
         return {'topics': enriched, 'warnings': warnings}
 
 

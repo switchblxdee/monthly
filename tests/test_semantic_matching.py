@@ -44,6 +44,26 @@ def test_two_model_topics_claiming_same_detail_are_both_blocked():
     state.update(SemanticMatchingAgent(Model('{"номера":[1]}'),True)(state));state.update(AnalyticsAgent()(state))
     assert all(t['match_method']=='ambiguous' and not t['matches'] for t in state['topics'])
 
+def test_model_candidates_and_decisions_are_specific_to_the_owner():
+    a = dict(topic('ЦОД Балаково', 'Недоступность инфраструктуры Балаково', 2), owner='A')
+    b = dict(topic('DropApp', 'Сбой инфраструктуры Балаково', 3), owner='B')
+    c = dict(a, owner='C', row=4)
+    rows = [
+        dict(detail('DropApp', 'Сбой инфраструктуры Балаково', 2), owner='A'),
+        dict(detail('DropApp', 'Сбой инфраструктуры Балаково', 3), owner='B'),
+        dict(detail('Другой продукт', 'Отказ инфраструктуры Балаково', 4), owner='C'),
+    ]
+    model = Model('{"номера":[1]}')
+    state = {'topics': [a, b, c], 'signals': rows, 'previous_topics': [], 'warnings': []}
+    state.update(SemanticMatchingAgent(model, True)(state))
+    topics = AnalyticsAgent()(state)['topics']
+    assert [t['match_method'] for t in topics] == ['gigachat', 'exact', 'gigachat']
+    assert [[r['row'] for r in t['matches']] for t in topics] == [[2], [3], [4]]
+    assert len(model.calls) == 2
+    assert 'другой продукт' not in model.calls[0][1].content
+    assert 'dropapp' not in model.calls[1][1].content
+
+
 def test_candidate_limit_and_model_failure_are_visible_without_source_text():
     class FailingModel:
         def invoke(self,messages): raise TimeoutError('sensitive server detail')

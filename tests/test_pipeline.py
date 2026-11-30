@@ -28,6 +28,39 @@ def test_ambiguous_matches_are_not_reused():
     assert any('Неоднозначное' in w for w in result['warnings'])
 
 
+def test_same_product_and_topic_use_explicit_owner_in_detail_and_history(tmp_path):
+    from golos_mas.source_inventory import product_source_rows
+
+    book = Workbook()
+    current = book.active
+    current.title = 'приоритет октябрь'
+    header = ['владелец', 'продукт', 'тема', 'общий балл']
+    current.append(header)
+    for owner in ('A', 'B'):
+        current.append([owner, 'P', 'Ошибка входа', 9])
+    previous = book.create_sheet('приоритет сентябрь')
+    previous.append(header)
+    previous.append(['B', 'P', 'Ошибка входа', 9])
+    detail = book.create_sheet('SW')
+    detail.append(['дата', 'владелец', 'продукт', 'тема', 'источник',
+                   'маскированный текст из источника', 'сигнал'])
+    detail.append(['01.10.2026', 'A', 'P', 'Ошибка входа', 'Чат A', 'Обращение A', 3])
+    detail.append(['01.10.2026', 'B', 'P', 'Ошибка входа', 'Чат B', 'Обращение B', 5])
+    detail.append(['01.10.2026', 'B', 'P', 'Другая тема', 'Чат поддержки B', 'Другой отзыв', 2])
+    detail.append(['01.10.2026', None, 'P', 'Другая тема', 'Неопознанный чат', 'Другой отзыв', 2])
+    path = tmp_path / 'book.xlsx'
+    book.save(path)
+    state = create_graph().invoke({'workbook': str(path), 'output': str(tmp_path / 'report.pptx')})
+
+    a, b = state['topics']
+    assert (a['signal_sum'], b['signal_sum']) == (3, 5)
+    assert [r['source'] for r in a['quotes']] == ['Чат A']
+    assert [r['source'] for r in b['quotes']] == ['Чат B']
+    assert a['recurrence'] == 'нет в прошлом периоде'
+    assert b['recurrence'] == 'есть в прошлом месяце'
+    assert [r['source'] for r in product_source_rows([b], state['signals'], False)] == ['Чат B', 'Чат поддержки B']
+
+
 def test_month_filter_excludes_unreadable_dates(tmp_path):
     from golos_mas.agents import ExcelAgent
     w=Workbook(); ws=w.active;ws.title='priorities';ws.append(['продукт','тема']);ws.append(['P','T'])

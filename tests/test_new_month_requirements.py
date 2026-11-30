@@ -41,6 +41,13 @@ def test_month_inferred_from_priority_tabs_and_detail_dates(tmp_path):
     assert result['current_sheet']=='приоритет ноябрь' and result['previous_sheet']=='приоритет октябрь'
     assert result['report_month']=='2026-11' and result['period']=='ноябрь 2026'
     assert len(result['signals'])==1 and result['date_filter']['other_month_rows']==1
+    result = ExcelAgent()({'workbook': str(path), 'current_sheet': 'приоритет ноябрь',
+                           'period': 'Мой заголовок', 'infer_period': True})
+    assert result['period'] == 'Мой заголовок' and result['report_month'] == '2026-11'
+    assert result['date_filter']['other_month_rows'] == 1
+    with pytest.raises(ValueError, match='не соответствует --report-month'):
+        ExcelAgent()({'workbook': str(path), 'current_sheet': 'приоритет ноябрь',
+                      'report_month': '2026-10', 'auto_previous': False})
 
 
 def test_without_dates_or_year_month_is_not_guessed(tmp_path):
@@ -48,6 +55,39 @@ def test_without_dates_or_year_month_is_not_guessed(tmp_path):
     path=tmp_path/'book.xlsx';w.save(path)
     with pytest.raises(ValueError,match='укажите --report-month'):
         ExcelAgent()({'workbook':str(path)})
+
+
+@pytest.mark.parametrize('old_sheet,new_sheet,old_date,new_date,new_month', [
+    ('приоритет октябрь', 'приоритет ноябрь', '31.10.2026', '01.11.2026', '2026-11'),
+    ('приоритет декабрь', 'приоритет январь', '31.12.2026', '01.01.2027', '2027-01'),
+])
+def test_missing_new_month_detail_does_not_select_previous_month(
+    tmp_path, old_sheet, new_sheet, old_date, new_date, new_month,
+):
+    book = Workbook()
+    book.active.title = new_sheet
+    book.create_sheet(old_sheet)
+    for sheet in book:
+        sheet.append(['продукт', 'тема'])
+        sheet.append(['Продукт', 'Тема'])
+    detail = book.create_sheet('SW')
+    detail.append(['дата', 'продукт', 'тема'])
+    detail.append([old_date, 'Продукт', 'Тема'])
+    detail.append([new_date, None, 'Неполная строка'])
+    path = tmp_path / 'book.xlsx'
+    book.save(path)
+
+    with pytest.raises(ValueError, match='за следующий месяц без года'):
+        ExcelAgent()({'workbook': str(path)})
+
+    explicit = ExcelAgent()({'workbook': str(path), 'report_month': new_month})
+    assert explicit['current_sheet'] == new_sheet
+    assert explicit['date_filter']['kept_rows'] == 0
+    detail.append([new_date, 'Продукт', 'Тема'])
+    book.save(path)
+    inferred = ExcelAgent()({'workbook': str(path)})
+    assert inferred['report_month'] == new_month
+    assert inferred['date_filter']['kept_rows'] == 1
 
 
 def test_customer_words_are_not_rewritten_and_image_metadata_is_removed():

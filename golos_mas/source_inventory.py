@@ -5,6 +5,12 @@ import re
 def product_identity(value):
     return re.sub(r'\s+',' ',str(value or '').strip().casefold().replace('ё','е'))
 
+def compatible_owner(topic, record):
+    owner = product_identity(topic.get('owner'))
+    record_owner = product_identity(record.get('owner'))
+    return not owner or not record_owner or owner == record_owner
+
+
 def product_source_rows(topics, signals, allow_product_lookup=True):
     """Sources across all product rows; topic links and direct product lookup stay traceable."""
     product=product_identity(topics[0].get('product')) if topics else ''
@@ -13,9 +19,13 @@ def product_source_rows(topics, signals, allow_product_lookup=True):
         for record in topic.get('matches',[]):
             key=(record['sheet'],record['row'])
             rows[key]={'sheet':key[0],'row':key[1],'source':record.get('source'),'basis':'topic_match'}
-    if allow_product_lookup and product:
+    if product:
+        owner = product_identity(topics[0].get('owner'))
         for record in signals:
-            if product_identity(record.get('product')) != product: continue
+            if product_identity(record.get('product')) != product or not compatible_owner(topics[0], record):
+                continue
+            if not allow_product_lookup and not (owner and owner == product_identity(record.get('owner'))):
+                continue
             key=(record['sheet'],record['row'])
             rows.setdefault(key,{'sheet':key[0],'row':key[1],'source':record.get('source'),'basis':'product'})
     return list(rows.values())

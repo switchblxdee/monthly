@@ -1,7 +1,9 @@
 """Optional constrained GigaChat matching for otherwise unmatched topic labels."""
+from collections import defaultdict
 import json
 import re
 from .agents import norm, similar_topic
+from .source_inventory import compatible_owner
 
 STOPWORDS={'при','для','или','это','после','через','работа','работе','проблема','пользователи','когда','системы','продукта','ошибка','сбои','сбой','невозможность'}
 
@@ -18,23 +20,49 @@ class SemanticMatchingAgent:
         if not self.enabled: return {}
         if self.llm is None: raise ValueError('Для сопоставления тем нужен настроенный GigaChat')
         from langchain_core.messages import HumanMessage, SystemMessage
-        keys={(norm(r['product']),norm(r['topic'])) for r in state['signals']}
-        by_product={}
-        for product,topic in keys: by_product.setdefault(product,[]).append(topic)
+        records = defaultdict(list)
+        for row in state['signals']:
+            records[norm(row['product']), norm(row['topic'])].append(row)
+
+        by_owner = {}
+        for t in state['topics']:
+            owner = norm(t.get('owner'))
+            if owner in by_owner:
+                continue
+            keys = {}
+            by_product = defaultdict(list)
+            for key, rows in records.items():
+                references = {(r['sheet'], r['row']) for r in rows if compatible_owner(t, r)}
+                if references:
+                    keys[key] = references
+                    by_product[key[0]].append(key[1])
+            by_owner[owner] = keys, by_product
+
         manual=state.get('topic_map',{})
-        reserved={(norm(t['product']),norm(t['topic'])) for t in state['topics']} & keys
-        reserved.update(target for targets in manual.values() for target in targets)
+        reserved = set()
+        for targets in manual.values():
+            for target in targets:
+                reserved.update((r['sheet'], r['row']) for r in records.get(target, []))
+        unmatched = []
         for t in state['topics']:
             key=(norm(t['product']),norm(t['topic']))
-            if key not in manual and key not in keys:
-                candidate=similar_topic(key[1],by_product.get(key[0],[]))
-                if candidate: reserved.add((key[0],candidate[1]))
+            if key in manual:
+                continue
+            keys, by_product = by_owner[norm(t.get('owner'))]
+            if key in keys:
+                reserved.update(keys[key])
+                continue
+            candidate=similar_topic(key[1],by_product[key[0]])
+            if candidate:
+                reserved.update(keys[key[0], candidate[1]])
+            else:
+                unmatched.append((t, key, keys))
         result={};warnings=list(state.get('warnings',[]))
-        for t in state['topics']:
-            key=(norm(t['product']),norm(t['topic']))
-            if key in manual or key in keys or similar_topic(key[1],by_product.get(key[0],[])) is not None: continue
+        for t, key, keys in unmatched:
             query=tokens(' '.join(key));ranked=[]
-            for candidate in keys-reserved:
+            for candidate, references in keys.items():
+                if not reserved.isdisjoint(references):
+                    continue
                 overlap=len(query & tokens(' '.join(candidate)))
                 same_product=candidate[0]==key[0]
                 if overlap or same_product: ranked.append((overlap+2*same_product,overlap,candidate))
@@ -55,7 +83,7 @@ class SemanticMatchingAgent:
                 obj=json.loads(raw);ids=obj.get('номера') if isinstance(obj,dict) else None
                 if not isinstance(ids,list) or len(ids)>5 or any(type(i) is not int or not 1<=i<=len(candidates) for i in ids) or len(ids)!=len(set(ids)): raise ValueError('некорректные номера')
                 if ids:
-                    result[key]=[candidates[i-1] for i in ids]
+                    result[t['sheet'], t['row']]=[candidates[i-1] for i in ids]
                     warnings.append(f"{t['sheet']}!{t['row']}: сопоставление GigaChat требует проверки человеком")
             except Exception as exc:
                 warnings.append(f"{t['sheet']}!{t['row']}: сопоставление GigaChat не удалось ({type(exc).__name__})")
