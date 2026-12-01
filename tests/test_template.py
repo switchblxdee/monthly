@@ -194,6 +194,21 @@ def test_promises_generate_calculated_pages_without_old_chart_data(tmp_path):
         assert '69%' not in xml and not any(n.startswith('ppt/charts/') for n in deck.namelist())
 
 @pytest.mark.skipif(not os.environ.get('GOLOS_TEST_TEMPLATE'), reason='Set GOLOS_TEST_TEMPLATE to the original example deck')
+def test_promise_pages_fit_long_owners_inside_table_panel():
+    from golos_mas.template_render import promise_pages, promise_table_dimensions, xml
+
+    with ZipFile(os.environ['GOLOS_TEST_TEMPLATE']) as deck:
+        template = xml(deck.read('ppt/slides/slide56.xml'))
+    name = 'Среда эксплуатации распределённых корпоративных информационных систем'
+    rows = [[f'{name} {i}', '1', '1', '0% (0)', '100% (1)'] for i in range(13)]
+    _, capacity = promise_table_dimensions(template, False)
+    pages = promise_pages(template, rows)
+    assert 1 < len(pages) and len(pages[0]) < 12
+    assert all(sum(height for _, height in page) <= capacity for page in pages)
+    assert [row for page in pages for row, _ in page] == rows
+
+
+@pytest.mark.skipif(not os.environ.get('GOLOS_TEST_TEMPLATE'), reason='Set GOLOS_TEST_TEMPLATE to the original example deck')
 def test_ux_has_separate_five_column_table(tmp_path):
     import xml.etree.ElementTree as ET
     ns={'a':'http://schemas.openxmlformats.org/drawingml/2006/main'}

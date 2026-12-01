@@ -360,6 +360,57 @@ def promises_summary(root,report,period):
         tree.append(clone)
     return root
 
+PROMISE_DETAIL_WIDTHS = (1200000, 3200000, 1200000, 2000000, 3462255)
+
+
+def promise_table_dimensions(root, details):
+    frame = next(f for f in root.findall('.//p:graphicFrame', N) if f.find('.//a:tbl', N) is not None)
+    table = frame.find('.//a:tbl', N)
+    widths = PROMISE_DETAIL_WIDTHS if details else tuple(int(col.get('w')) for col in table.findall('a:tblGrid/a:gridCol', N))
+    header = table.find('a:tr', N)
+    top = int(frame.find('p:xfrm/a:off', N).get('y'))
+    panel = next(sp for sp in shapes(root).findall('p:sp', N)
+                 if not content(sp) and (extent := sp.find('p:spPr/a:xfrm/a:ext', N)) is not None
+                 and int(extent.get('cy')) > 4_000_000)
+    _, panel_y = position(panel)
+    panel_height = int(panel.find('p:spPr/a:xfrm/a:ext', N).get('cy'))
+    return widths, panel_y + panel_height - top - int(header.get('h')) - 200000
+
+
+def promise_row_height(values, widths, details):
+    from .detail_widgets import paragraph_lines
+
+    points = 9 if details else 10
+    lines = max(paragraph_lines(value, points, (width - 275000) / 914400)
+                for value, width in zip(values, widths))
+    minimum = 1050000 if details else 350000
+    return max(minimum, 175000 + lines * round(points * 1.38 * 12700))
+
+
+def promise_pages(root, rows, details=False):
+    widths, capacity = promise_table_dimensions(root, details)
+    max_rows = 4 if details else 12
+    pages = [[]]
+    used = 0
+    for values in rows:
+        pending = [[' '.join(value.split()) for value in values]]
+        while pending:
+            row = pending.pop()
+            height = promise_row_height(row, widths, details)
+            if height > capacity:
+                # Split exceptionally long cells across rows without dropping any words.
+                chunks = [split_text(value, max(1, (len(value) + 1) // 2)) for value in row]
+                from itertools import zip_longest
+                pending.extend(reversed(list(zip_longest(*chunks, fillvalue=''))))
+                continue
+            if pages[-1] and (len(pages[-1]) >= max_rows or used + height > capacity):
+                pages.append([])
+                used = 0
+            pages[-1].append((row, height))
+            used += height
+    return pages
+
+
 def promise_table(root,rows,index,total,details=False):
     tree=shapes(root)
     for sp in tree.findall('p:sp',N):
@@ -373,10 +424,8 @@ def promise_table(root,rows,index,total,details=False):
     header_values=['Ответственный','Обещание / источник','Статус','Сроки','Комментарий'] if details else ['Ответственный','В работе на начало','Со сроком в месяце','Выполнено','Перенос срока']
     for c,v in zip(header.findall('a:tc',N),header_values): replace_text(c,v)
     if details:
-        widths=[1200000,3200000,1200000,2000000,3462255]
-        for col,width in zip(table.findall('a:tblGrid/a:gridCol',N),widths):col.set('w',str(width))
-    row_height=1050000 if details else 350000
-    for values in rows:
+        for col,width in zip(table.findall('a:tblGrid/a:gridCol',N),PROMISE_DETAIL_WIDTHS):col.set('w',str(width))
+    for values, row_height in rows:
         row=copy.deepcopy(prototype);row.set('h',str(row_height))
         for c,v in zip(row.findall('a:tc',N),values):
             replace_text(c,v);pr=c.find('a:tcPr',N)
@@ -384,7 +433,7 @@ def promise_table(root,rows,index,total,details=False):
             fill=ET.SubElement(pr,f'{{{A}}}solidFill');ET.SubElement(fill,f'{{{A}}}srgbClr',{'val':'FFFFFF'})
             for rp in c.findall('.//a:rPr',N):rp.set('sz','900' if details else '1000')
         table.append(row)
-    frame.find('p:xfrm/a:ext',N).set('cy',str(int(header.get('h'))+row_height*len(rows)))
+    frame.find('p:xfrm/a:ext',N).set('cy',str(int(header.get('h'))+sum(height for _, height in rows)))
     return root
 
 def promise_detail_rows(report):
@@ -681,9 +730,11 @@ def make_deck(template, output, state):
         plans.append((54,lambda r:promises_separator(r,len(groups)+1)))
         plans.append((55,lambda r:promises_summary(r,report,state['period'])))
         group_rows=[[g['owner'],str(g['start']),str(g['due']),f"{percent(g['completed'],g['due'])} ({g['completed']})",f"{percent(g['postponed'],g['due'])} ({g['postponed']})"] for g in report['groups']]
-        pages=[group_rows[i:i+12] for i in range(0,len(group_rows),12)] or [[]]
+        promise_layout = xml(src['ppt/slides/slide56.xml'])
+        pages=promise_pages(promise_layout, group_rows)
         for i,rows in enumerate(pages,1):plans.append((56,lambda r,rows=rows,i=i,n=len(pages):promise_table(r,rows,i,n)))
-        detail_rows=promise_detail_rows(report);detail_pages=[detail_rows[i:i+4] for i in range(0,len(detail_rows),4)]
+        detail_rows=promise_detail_rows(report)
+        detail_pages=promise_pages(promise_layout, detail_rows, details=True) if detail_rows else []
         for i,rows in enumerate(detail_pages,1):plans.append((56,lambda r,rows=rows,i=i,n=len(detail_pages):promise_table(r,rows,i,n,True)))
         spans[PROMISES_SECTION]=(group_start,len(plans))
     # Recreate presentation slide manifest and each slide part, retaining only necessary relationships.
