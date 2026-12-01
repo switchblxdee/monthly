@@ -290,19 +290,84 @@ def overview_rows(items):
             rows.append(row)
     return rows
 
-def overview_row_height(item):
-    lines=max(1,len(textwrap.wrap(str(item.get('topic') or ''),width=65,break_long_words=True)))
-    return min(1300000, max(530000, 350000 + lines*180000))
+def overview_column_widths(table, ux):
+    widths = [int(col.get('w')) for col in table.findall('a:tblGrid/a:gridCol', N)]
+    if ux:
+        widths[1] += widths.pop(2)
+    return widths
 
-def overview_pages(rows):
+
+def overview_row_layout(item, widths, show_product, ux):
+    product = ' '.join(str(item['product']).split())
+    if len(product) > 125:
+        product = textwrap.shorten(product, width=125, placeholder='…')
+    product_size = max(8, min(12, round(650 / max(1, len(product)))))
+    status = item.get('status_record', {})
+    timing = ' '.join(status.get(key, '') for key in ('version', 'deadline')).strip()
+    timing = textwrap.shorten(timing, width=110, placeholder='…')
+    values = [(product if show_product else '', product_size), (str(item['topic']), 10)]
+    if not ux:
+        values.append((item['zone'], 10))
+    values.extend([('', 10), ('', 10), (timing, 8)])
+
+    layout = []
+    height = 530000
+    for column, ((value, points), width) in enumerate(zip(values, widths)):
+        # Wrap explicitly to leave a margin for font differences between editors.
+        chars = max(1, int((width - 210000) / (12700 * points * .64)))
+        text = ' '.join(value.split())
+        lines = textwrap.wrap(text, width=chars, break_on_hyphens=False)
+        if not ux and column == 2:
+            lines = value.split()
+        cursor = 0
+        for index, line in enumerate(lines):
+            cursor += len(line)
+            if text[cursor:cursor + 1] == ' ':
+                lines[index] += ' '
+                cursor += 1
+        line_height = round(points * 1.35 * 12700)
+        height = max(height, 190000 + len(lines) * line_height)
+        layout.append((lines, points, line_height))
+    return layout, height
+
+
+def overview_pages(rows, table, ux):
+    widths = overview_column_widths(table, ux)
     pages=[]; current=[]; used=0
     for row in rows:
-        height=overview_row_height(row)
+        show_product = not current or row['_product_key'] != current[-1]['_product_key']
+        _, height = overview_row_layout(row, widths, show_product, ux)
         if current and used+height>4059000:
             pages.append(current);current=[];used=0
+            _, height = overview_row_layout(row, widths, True, ux)
         current.append(row);used+=height
     if current: pages.append(current)
     return pages
+
+
+def set_overview_cell(cell, lines, points, line_height):
+    replace_text(cell, lines[0] if lines else '')
+    paragraph = cell.find('a:txBody/a:p', N)
+    props = paragraph.find('a:pPr', N)
+    if props is None:
+        props = ET.Element(f'{{{A}}}pPr')
+        paragraph.insert(0, props)
+    for child in list(props):
+        if child.tag.endswith(('}lnSpc', '}spcBef', '}spcAft')):
+            props.remove(child)
+    spacing = ET.Element(f'{{{A}}}lnSpc')
+    ET.SubElement(spacing, f'{{{A}}}spcPts', {'val': str(round(line_height / 127))})
+    props.insert(0, spacing)
+    run = paragraph.find('a:r', N)
+    run.find('a:rPr', N).set('sz', str(points * 100))
+    insert_at = list(paragraph).index(run) + 1
+    for value in lines[1:]:
+        paragraph.insert(insert_at, ET.Element(f'{{{A}}}br'))
+        extra = copy.deepcopy(run)
+        extra.find('a:t', N).text = value
+        paragraph.insert(insert_at + 1, extra)
+        insert_at += 2
+    cell.find('a:tcPr', N).attrib.update(marT='63500', marB='63500')
 
 def contents_cards(groups):
     # Available space varies between blocks in the supplied table of contents.
@@ -503,6 +568,7 @@ def table_slide(root,owner,items,page_no,page_total,ux=False):
                 replace_text(child,owner)
                 for rp in child.findall('.//a:rPr',N): rp.set('sz','650' if len(owner)>8 else '800')
     frame=root.find('.//p:graphicFrame',N);table=frame.find('.//a:tbl',N)
+    widths = overview_column_widths(table, ux)
     legend=collect_legend(root)
     rows=table.findall('a:tr',N); prototype=rows[1]
     if ux:
@@ -510,9 +576,15 @@ def table_slide(root,owner,items,page_no,page_total,ux=False):
         cols[1].set('w',str(int(cols[1].get('w'))+int(cols[2].get('w'))));grid.remove(cols[2])
         header_cells=rows[0].findall('a:tc',N);rows[0].remove(header_cells[2])
     for row in rows[1:]: table.remove(row)
-    weights=[overview_row_height(item) for item in items]
+    spans={};start=0
+    while start<len(items):
+        end=start+1;key=items[start].get('_product_key',product_key(items[start]['product']))
+        while end<len(items) and items[end].get('_product_key',product_key(items[end]['product']))==key: end+=1
+        spans[start]=end-start
+        start=end
+    layouts = [overview_row_layout(item, widths, index in spans, ux) for index, item in enumerate(items)]
+    heights = [height for _, height in layouts]
     frame_transform=frame.find('p:xfrm',N)
-    heights=weights
     frame.find('p:xfrm/a:ext',N).set('cy',str(int(rows[0].get('h'))+sum(heights)))
     for background in tree.findall('p:sp',N):
         x,y=position(background)
@@ -524,31 +596,17 @@ def table_slide(root,owner,items,page_no,page_total,ux=False):
         elif not content(background) and x is not None and abs(x-round(.37*914400))<100000 and abs(y-round(.89*914400))<100000 and ext is not None and int(ext.get('cy'))<914400:
             off=trans.find('a:off',N);foff=frame_transform.find('a:off',N);fext=frame_transform.find('a:ext',N)
             off.set('x',foff.get('x'));ext.set('cx',fext.get('cx'))
-    spans={};start=0
-    while start<len(items):
-        end=start+1;key=items[start].get('_product_key',product_key(items[start]['product']))
-        while end<len(items) and items[end].get('_product_key',product_key(items[end]['product']))==key: end+=1
-        spans[start]=end-start
-        start=end
     for row_number,t in enumerate(items):
         height=heights[row_number]
         row=copy.deepcopy(prototype);row.set('h',str(height));cells=row.findall('a:tc',N)
         for c in cells: c.attrib.pop('rowSpan',None);c.attrib.pop('vMerge',None)
         status=t.get('status_record',{})
-        timing=' '.join(status.get(k,'') for k in ('version','deadline')).strip()
         if ux:
             row.remove(cells[2]);cells=row.findall('a:tc',N)
-            values=[t['product'],t['topic'],'','',timing]
-        else: values=[t['product'],t['topic'],t['zone'],'','',timing]
-        for cell,value in zip(cells,values): replace_text(cell,value)
-        product_length=len(str(t['product']))
-        if product_length>60:
-            size=max(800,min(1200,round(1200*60/product_length)))
-            for props in cells[0].findall('.//a:rPr',N): props.set('sz',str(size))
+        for cell, (lines, points, line_height) in zip(cells, layouts[row_number][0]):
+            set_overview_cell(cell, lines, points, line_height)
         if row_number in spans and spans[row_number]>1: cells[0].set('rowSpan',str(spans[row_number]))
-        elif row_number not in spans:
-            cells[0].set('vMerge','1');replace_text(cells[0],'')
-        for rp in cells[-1].findall('.//a:rPr',N): rp.set('sz','750')
+        elif row_number not in spans: cells[0].set('vMerge','1')
         if not ux:
             zone=cells[2].find('a:tcPr',N)
             for fill in zone.findall('a:solidFill',N): zone.remove(fill)
@@ -698,6 +756,7 @@ def make_deck(template, output, state):
     for i,cards in enumerate(toc_pages,1):
         plans.append((3,lambda r,cards=cards,i=i:contents_slide(r,cards,spans,i,len(toc_pages),high_count)))
     plans.append((4,lambda r:r))
+    overview_table = xml(src['ppt/slides/slide6.xml']).find('.//a:tbl', N)
     for group_index,(owner,items) in enumerate(groups.items(),1):
         group_start=len(plans)+1
         plans.append((5,lambda r,owner=owner,group_index=group_index:separator(r,owner,group_index)))
@@ -705,7 +764,7 @@ def make_deck(template, output, state):
             selected=order_topics_by_product([t for t in items if (t['zone']=='UX')==is_ux])
             if not selected: continue
             rows=overview_rows(selected)
-            pages=overview_pages(rows)
+            pages=overview_pages(rows, overview_table, is_ux)
             for idx,part in enumerate(pages,1):
                 plans.append((6,lambda r,owner=owner,part=part,idx=idx,total=len(pages),is_ux=is_ux:table_slide(r,owner,part,idx,total,is_ux)))
         products={}

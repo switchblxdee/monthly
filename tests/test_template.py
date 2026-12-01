@@ -515,3 +515,24 @@ def test_batched_quote_selection_reaches_presentation(tmp_path):
         for quote in state['topics'][0]['presentation_quotes']:
             assert quote['text'].encode() in data
         assert len(state['topics'][0]['presentation_quotes'])==2
+
+
+@pytest.mark.skipif(not os.environ.get('GOLOS_TEST_TEMPLATE'), reason='Set GOLOS_TEST_TEMPLATE')
+def test_overview_reserves_height_for_long_product_labels():
+    from golos_mas.template_render import N, content, overview_pages, overview_rows, table_slide, xml
+
+    with ZipFile(os.environ['GOLOS_TEST_TEMPLATE']) as template:
+        root = xml(template.read('ppt/slides/slide6.xml'))
+    name = 'Система учёта и управления ПУЗ и ТУЗ (инфраструктурный IDM)'
+    rows = overview_rows([
+        {'product': 'DropApp', 'topic': 'Длинная формулировка обращения ' * 6,
+         'zone': 'потенциальный риск', 'duration': 1},
+        {'product': name, 'topic': 'Ошибка «Таймаут»', 'zone': 'высокое внимание', 'duration': 3},
+    ])
+    pages = overview_pages(rows, root.find('.//a:tbl', N), False)
+    slide = table_slide(root, 'SI', pages[-1], len(pages), len(pages))
+    table = slide.find('.//a:tbl', N)
+    row = table.findall('a:tr', N)[-1]
+    label = row.find('a:tc', N)
+    assert content(label) == name and len(label.findall('.//a:br', N)) >= 3
+    assert int(row.get('h')) > 1_000_000
