@@ -95,13 +95,15 @@ DETAIL_TABLE_BOTTOM = 7.35
 SOURCE_MIN_TOP = 3.30
 SOURCE_BOTTOM = 7.42
 SOURCE_TABLE_GAP = 1.23
+COMPACT_SOURCE_TABLE_GAP = .46
 SOURCE_ROW_STEP = SOURCE_HEIGHT / EMU_PER_INCH + .045
+THREE_SOURCE_WIDTH = 2.64
+NOTICE_BELOW_HEADING = 1.10
 
 
-def source_top(topics):
+def source_top(topics, table_gap=SOURCE_TABLE_GAP):
     table_bottom = (DETAIL_TABLE_FIXED_HEIGHT + sum(map(topic_height, topics))) / EMU_PER_INCH
-    # Leave room above the aligned footer headings for the M-App notice.
-    return max(SOURCE_MIN_TOP, table_bottom + SOURCE_TABLE_GAP)
+    return max(SOURCE_MIN_TOP, table_bottom + table_gap)
 
 
 def badge_text_width(text, size):
@@ -127,13 +129,14 @@ def source_widget_layout(sources, top, max_width=8.11, bottom=SOURCE_BOTTOM):
     x = .76
     y = top
     height = SOURCE_HEIGHT / EMU_PER_INCH
+    row_step = height + .02 if max_width == THREE_SOURCE_WIDTH else SOURCE_ROW_STEP
     layout = []
     for source in sources:
         name = ' '.join(source.split())
         width = min(max_width, max(.85, .46 + badge_text_width(name, 11)))
         if x + width > 8.87 + 1e-6:
             x = .76
-            y += SOURCE_ROW_STEP
+            y += row_step
         if y + height > bottom + 1e-8:
             break
         layout.append((name, x, y, width))
@@ -149,20 +152,24 @@ def detail_source_pages(topics, sources):
     final_capacity = 3_300_000
     compact_width = 4.01  # Two badges fit in the left column, with their gap.
     plans = []
-    for width in (8.11, compact_width):
+    for width in (8.11, compact_width, THREE_SOURCE_WIDTH):
         layout, remaining = source_widget_layout(names, SOURCE_MIN_TOP, width)
         if remaining:
             continue
         source_height = layout[-1][2] - SOURCE_MIN_TOP + SOURCE_HEIGHT / EMU_PER_INCH
-        available = math.floor((SOURCE_BOTTOM - source_height - SOURCE_TABLE_GAP) * EMU_PER_INCH)
-        budget = min(final_capacity, available - DETAIL_TABLE_FIXED_HEIGHT)
-        if budget < topic_height(topics[-1]):
-            continue
-        pages = detail_pages(topics, capacity=table_capacity, final_capacity=budget)
-        plans.append((pages, width))
+        # With the notice below the metrics, both footer columns can start
+        # directly below the table. Reserve the entire right column's height.
+        for gap, right_height in ((SOURCE_TABLE_GAP, .78), (COMPACT_SOURCE_TABLE_GAP, 1.47)):
+            footer_height = max(source_height, right_height)
+            available = math.floor((SOURCE_BOTTOM - footer_height - gap) * EMU_PER_INCH)
+            budget = min(table_capacity, available - DETAIL_TABLE_FIXED_HEIGHT)
+            if budget < topic_height(topics[-1]):
+                continue
+            pages = detail_pages(topics, capacity=table_capacity, final_capacity=budget)
+            plans.append((pages, width, gap))
     if plans:
-        pages, width = min(plans, key=lambda plan: len(plan[0]))
-        layout, _ = source_widget_layout(names, source_top(pages[-1]), width)
+        pages, width, gap = min(plans, key=lambda plan: (len(plan[0]), plan[2] != SOURCE_TABLE_GAP))
+        layout, _ = source_widget_layout(names, source_top(pages[-1], gap), width)
     else:
         pages = detail_pages(topics, capacity=table_capacity, final_capacity=final_capacity)
         top = source_top(pages[-1])
@@ -179,7 +186,8 @@ def render_detail(root, topics, legend, sources, last, product_topics, number_of
 
     tree=shapes(root); first=product_topics[0]
     show_sources = bool(source_layout)
-    footer_top = source_top(topics)
+    standard_footer_top = source_top(topics)
+    footer_top = source_layout[0][2] if show_sources else standard_footer_top
     heading_y = round((footer_top - .31) * EMU_PER_INCH)
     metrics_heading_y = None
     notice_offset = None
@@ -328,7 +336,8 @@ def render_detail(root, topics, legend, sources, last, product_topics, number_of
             if transform is not None:
                 transform.set('y', str(int(transform.get('y')) - footer_shift))
     if notice_offset is not None:
-        notice_offset.set('y', str(heading_y - round(.80 * EMU_PER_INCH)))
+        notice_gap = NOTICE_BELOW_HEADING if footer_top < standard_footer_top else -.80
+        notice_offset.set('y', str(heading_y + round(notice_gap * EMU_PER_INCH)))
     def fit_badge(shape, points, padding):
         body = shape.find('p:txBody/a:bodyPr', N)
         extent = shape.find('p:spPr/a:xfrm/a:ext', N)

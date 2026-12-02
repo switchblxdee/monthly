@@ -218,6 +218,21 @@ def test_long_source_list_stays_with_last_topic_table():
         assert y + SOURCE_HEIGHT / EMU_PER_INCH <= 7.42
 
 
+def test_five_topics_and_fourteen_sources_use_two_detail_slides():
+    from golos_mas.detail_widgets import detail_source_pages, SOURCE_HEIGHT, EMU_PER_INCH
+
+    title = 'Длинная тема с подробным описанием работы и симптомов ' * 2
+    quote = {'text': ('После обновления пользователи заметили ошибки и повторили проверку. ' * 3)[:180]}
+    topics = [{'topic': f'Тема {i+1}. {title}', 'presentation_quotes': [quote, quote]} for i in range(5)]
+    sources = [f'Канал {i+1} поддержки команды разработчиков продукта' for i in range(14)]
+
+    first, last = detail_source_pages(topics, sources)
+    assert first == (topics[:3], [])
+    assert last[0] == topics[3:]
+    assert [name for name, *_ in last[1]] == sources
+    assert last[1][-1][2] + SOURCE_HEIGHT / EMU_PER_INCH <= 7.42
+
+
 def test_source_list_beyond_slide_capacity_links_to_audit_without_extra_page():
     from golos_mas.detail_widgets import detail_source_pages
 
