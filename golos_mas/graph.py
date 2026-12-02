@@ -50,6 +50,7 @@ class ReportState(TypedDict, total=False):
     monthly_summary: dict[str, Any]
     slide_count: int
     source_inventory: dict[str, Any]
+    source_columns: dict[str, dict[str, str]]
     agent_decisions: list[dict[str, Any]]
     matching_review_attempts: int
     matching_review_action: str

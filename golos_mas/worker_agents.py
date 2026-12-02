@@ -84,7 +84,7 @@ class ReportWorker:
                 for i, t in enumerate(data.get('topics', [])[:40])]}, ensure_ascii=False)
         tools.append(StructuredTool.from_function(func=inspect_report))
         def inspect_sheets() -> str:
-            """Получить учтённые листы, количество строк и число источников по каждому."""
+            """Получить учтённые листы, столбцы Excel, количество строк и число источников по каждому."""
             trace.append('inspect_sheets')
             inventory = data.get('source_inventory')
             if not inventory:
@@ -93,7 +93,8 @@ class ReportWorker:
                                   if k == 'detail_sheets' else
                                   {xk: xv for xk, xv in v.items() if not xk.endswith('_references')}
                                   if k == 'date_filter' and isinstance(v,dict) else v)
-                               for k, v in inventory.items()}, ensure_ascii=False, default=str)
+                               for k, v in inventory.items()} | {'source_columns': data.get('source_columns', {})},
+                              ensure_ascii=False, default=str)
         def inspect_sources(sheet: str, offset: int = 0) -> str:
             """Получить названия и количество строк источников листа; offset — смещение страницы по 50."""
             trace.append('inspect_sources')

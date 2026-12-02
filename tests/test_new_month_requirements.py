@@ -124,6 +124,15 @@ def test_new_columns_and_recurrence_are_shown_in_generated_deck(tmp_path):
     result=create_graph().invoke({'workbook':str(book),'template':os.environ['GOLOS_TEST_TEMPLATE'],'output':str(out)})
     assert result['report_month']=='2026-11'
     assert [recurrence_code(t) for t in result['topics']]==['resumed','long']
+    from golos_mas.cli import audit_payload
+    audit = audit_payload(result, None)
+    assert audit['topics'][0]['recurrence_icon'] == {
+        'code': 'resumed', 'input_cells': {'duration': 'F2', 'comment': 'G2'}}
+    metrics = audit['product_metrics'][0]['metrics']
+    assert metrics['csat']['references'] == [{'sheet': p.title, 'row': 2, 'cell': 'H2'}]
+    assert metrics['csat']['invalid_references'] == [{'sheet': p.title, 'row': 3, 'cell': 'H3'}]
+    assert [metrics[field]['references'][0]['cell']
+            for field in ('csat_delta', 'opinion_score', 'opinion_delta')] == ['I2', 'J2', 'K2']
     with ZipFile(out) as deck:
         data=' '.join(deck.read(n).decode() for n in deck.namelist() if n.startswith('ppt/slides/slide') and n.endswith('.xml'))
         detail = next(ET.fromstring(deck.read(n)) for n in deck.namelist()

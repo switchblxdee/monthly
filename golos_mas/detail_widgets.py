@@ -94,7 +94,9 @@ EMU_PER_INCH = 914400
 def source_top(topics):
     if not topics:
         return 2.25
-    return max(3.30, (1100369 + 523748 + sum(map(topic_height, topics))) / EMU_PER_INCH + .47)
+    table_bottom = (1100369 + 523748 + sum(map(topic_height, topics))) / EMU_PER_INCH
+    # Leave room above the aligned footer headings for the M-App notice.
+    return max(3.30, table_bottom + 1.23)
 
 
 def badge_text_width(text, size):
@@ -156,6 +158,9 @@ def render_detail(root, topics, legend, sources, last, product_topics, number_of
     tree=shapes(root); first=product_topics[0]
     show_sources = bool(source_layout)
     footer_top = source_top(topics)
+    heading_y = round((footer_top - .31) * EMU_PER_INCH)
+    metrics_heading_y = None
+    notice_offset = None
     markers = []
     header_flag = None
     frame=root.find('.//p:graphicFrame',N);table=frame.find('.//a:tbl',N)
@@ -253,8 +258,7 @@ def render_detail(root, topics, legend, sources, last, product_topics, number_of
                     body.remove(fit)
             ET.SubElement(body, f'{{{A}}}normAutofit')
         elif 'Источников' in txt:
-            if last: replace_text(child,source_count_label(len(sources)))
-            else: tree.remove(child)
+            replace_text(child, source_count_label(len(sources)))
         elif 'MAU' in txt: replace_text(child,f'{int(mau)} MAU' if mau is not None else 'MAU: —')
         elif 'Сигнал' in txt:
             replace_text(child,f"{display_signal_count(signal_total, '?')} Сигналов")
@@ -274,11 +278,10 @@ def render_detail(root, topics, legend, sources, last, product_topics, number_of
             if not show_sources: tree.remove(child)
             else:
                 off=child.find('.//a:xfrm/a:off',N)
-                if off is not None: off.set('y',str(round((footer_top-.31)*914400)))
+                if off is not None: off.set('y', str(heading_y))
         elif 'приложении к дайджесту' in txt:
             if not last: tree.remove(child);continue
-            transform=child.find('.//a:xfrm',N)
-            if transform is not None: transform.find('a:off',N).set('y',str(round(5.35*914400)))
+            notice_offset = child.find('p:spPr/a:xfrm/a:off', N)
             for props in child.findall('.//a:rPr',N):
                 fills=props.findall('a:solidFill',N)
                 index=list(props).index(fills[0]) if fills else 0
@@ -287,11 +290,12 @@ def render_detail(root, topics, legend, sources, last, product_topics, number_of
                 props.insert(index,fill)
         elif txt in ('Дополнительно:', 'ПроМнение', 'CSAT'):
             if not last: tree.remove(child)
+            elif txt == 'Дополнительно:': metrics_heading_y = y
         else: tree.remove(child)
 
-    # Line up the right-hand footer with the source block on short detail pages.
-    footer_shift = round(max(0, 5.35 - footer_top) * 914400)
-    if last and footer_shift:
+    # Move the metric card, labels and values by the same amount.
+    footer_shift = metrics_heading_y - heading_y if metrics_heading_y is not None else 0
+    if footer_shift:
         for shape in tree:
             x, y = position(shape)
             if x is None or x < 8.90*914400 or y < 4.85*914400:
@@ -301,6 +305,8 @@ def render_detail(root, topics, legend, sources, last, product_topics, number_of
                 transform = shape.find('p:grpSpPr/a:xfrm/a:off', N)
             if transform is not None:
                 transform.set('y', str(int(transform.get('y')) - footer_shift))
+    if notice_offset is not None:
+        notice_offset.set('y', str(heading_y - round(.80 * EMU_PER_INCH)))
     def fit_badge(shape, points, padding):
         body = shape.find('p:txBody/a:bodyPr', N)
         extent = shape.find('p:spPr/a:xfrm/a:ext', N)

@@ -9,7 +9,7 @@ from itertools import repeat, zip_longest
 from pathlib import Path
 from datetime import date, datetime
 from openpyxl import load_workbook
-from openpyxl.utils.cell import column_index_from_string
+from openpyxl.utils.cell import column_index_from_string, get_column_letter
 from .periods import parse_month, previous_month, discover_priority_sheet, dated_priority_months, format_period, priority_sheet_period
 from .source_inventory import compatible_owner
 
@@ -341,9 +341,15 @@ class ExcelAgent:
             months=sorted({m for r in signals if (m:=month_of(r.get('date')))})
             if len(months)>1: warnings.append('В детализации несколько месяцев: '+', '.join(months)+'; задайте --report-month для фильтрации')
         if not topics: raise ValueError('Лист приоритетов не содержит тем')
+        source_columns = {
+            sheet: {field: get_column_letter(index + 1) for field, index in columns.items()
+                    if index is not None}
+            for sheet, columns in columns_by_sheet.items()
+        }
         return {'topics':topics,'previous_topics':old,'signals':signals,'warnings':warnings,
                 'report_month':target,'period':state.get('period') or (format_period(target) if target else None),
-                'current_sheet':current,'previous_sheet':previous,'detail_sheets':detail,'date_filter':date_filter,'skipped_rows':skipped_rows}
+                'current_sheet':current,'previous_sheet':previous,'detail_sheets':detail,
+                'source_columns':source_columns,'date_filter':date_filter,'skipped_rows':skipped_rows}
 
 
 class AnalyticsAgent:

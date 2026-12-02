@@ -1,3 +1,4 @@
+import json
 import os
 from zipfile import ZipFile
 import xml.etree.ElementTree as ET
@@ -57,13 +58,21 @@ def test_compact_details_preserve_sources_and_rank_high_topics_by_signals(tmp_pa
         last_number=next(i for i in range(1,state['slide_count']+1) if text(i)==details[-1])
         relationships=deck.read(f'ppt/slides/_rels/slide{last_number}.xml.rels').decode()
         assert 'https://mapp.sberbank.ru/sberf1/page/40327' in relationships
-        last=ET.fromstring(deck.read(f'ppt/slides/slide{last_number}.xml'))
         pns={'a':NS['a'],'p':'http://schemas.openxmlformats.org/presentationml/2006/main'}
         from golos_mas.template_render import content, position
-        count_badge = next(shape for shape in last.findall('.//p:spTree/p:sp', pns)
-                           if content(shape)=='4 источника' and position(shape)[0] > 8*914400)
-        assert count_badge.find('p:spPr/a:ln/a:prstDash', pns).get('val') == 'solid'
-        assert count_badge.find('p:txBody/a:bodyPr/a:normAutofit', pns) is not None
+        for i, slide_text in enumerate(slides, 1):
+            if 'Темы с высоким приоритетом' not in slide_text:
+                continue
+            page = ET.fromstring(deck.read(f'ppt/slides/slide{i}.xml'))
+            badges = [shape for shape in page.findall('.//p:spTree/p:sp', pns)
+                      if content(shape) == '4 источника']
+            assert len(badges) == 1 and position(badges[0])[0] > 8*914400
+            assert badges[0].find('p:spPr/a:ln/a:prstDash', pns).get('val') == 'solid'
+            assert badges[0].find('p:txBody/a:bodyPr/a:normAutofit', pns) is not None
+        last=ET.fromstring(deck.read(f'ppt/slides/slide{last_number}.xml'))
+        footer = {content(shape).strip(): position(shape)[1]
+                  for shape in last.findall('.//p:spTree/p:sp', pns)}
+        assert footer['Источники:'] == footer['Дополнительно:']
         texts=[''.join(x.text or '' for x in shape.findall('.//a:t',NS)) for shape in last.findall('.//p:sp',{'a':NS['a'],'p':'http://schemas.openxmlformats.org/presentationml/2006/main'})]
         assert all(texts.count(name)==1 for name in ('Канал 0','Канал 1','Канал 2','UX чат'))
         for sh in last.findall('.//p:sp',{'a':NS['a'],'p':'http://schemas.openxmlformats.org/presentationml/2006/main'}):
@@ -105,8 +114,10 @@ def test_data_agent_can_page_through_all_sources_and_preserve_inventory():
     model=Model()
     worker=ReportWorker(model,'data','собрать данные',[
         ('inventory_sources','Собрать учёт.',SourceInventory()),('finish','Передать данные.',lambda state: {})])
-    state=worker({'signals':signals,'topics':[],'detail_sheets':['SW']})
+    columns = {'SW': {'source': 'B'}}
+    state=worker({'signals':signals,'topics':[],'detail_sheets':['SW'],'source_columns':columns})
     assert state['source_inventory']['detail_sheets'][0]['source_count']==55
+    assert any(json.loads(result).get('source_columns') == columns for result in model.results)
     assert any('Источник 54' in result for result in model.results)
     assert state['agent_decisions'][0]['tools']==['inventory_sources','inspect_sheets','inspect_sources','finish']
 

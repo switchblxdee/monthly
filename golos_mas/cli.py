@@ -89,26 +89,40 @@ def publish_report(staged_deck, staged_audit, output_path, audit_path):
 
 
 def audit_payload(result, schema_json):
+    from .product_metrics import product_metrics
+    from .template_render import product_key, recurrence_code
+    from .source_inventory import product_source_rows
+
+    source_columns = result.get('source_columns', {})
     audit_topics=[]
     for topic in result['topics']:
         entry={k:v for k,v in topic.items() if k not in ('matches','quote_candidates')}
+        columns = source_columns.get(topic['sheet'], {})
+        entry['recurrence_icon'] = {
+            'code': recurrence_code(topic),
+            'input_cells': {field: f"{columns[field]}{topic['row']}"
+                            for field in ('duration', 'comment') if field in columns},
+        }
         entry['matched_references']=[{'sheet':r['sheet'],'row':r['row']} for r in topic.get('matches',[])]
         entry['source_references']=[{'sheet':r['sheet'],'row':r['row'],'source':r.get('source')} for r in topic.get('matches',[])]
         audit_topics.append(entry)
     digest=file_sha256(result['output'])
-    from .product_metrics import product_metrics
-    from .template_render import product_key
-    from .source_inventory import product_source_rows
     grouped={}
     for topic in result['topics']:
         grouped.setdefault((product_key(topic.get('owner')),product_key(topic.get('product'))),[]).append(topic)
     metrics_audit=[{'owner':topics[0].get('owner'),'product':topics[0].get('product'),'metrics':product_metrics(topics)} for topics in grouped.values()]
+    for product in metrics_audit:
+        for field, metric in product['metrics'].items():
+            for reference in metric['references'] + metric['invalid_references']:
+                letter = source_columns.get(reference['sheet'], {}).get(field)
+                if letter:
+                    reference['cell'] = f"{letter}{reference['row']}"
     owners_by_product={}
     for owner,product in grouped: owners_by_product.setdefault(product,set()).add(owner)
     product_sources=[{'owner':topics[0].get('owner'),'product':topics[0].get('product'),
                       'references':product_source_rows(topics,result.get('signals',[]),len(owners_by_product[product])==1)}
                      for (owner,product),topics in grouped.items()]
-    return {'presentation_sha256':digest,'warnings':result['warnings'],'agent_decisions':result.get('agent_decisions',[]),'source_inventory':result.get('source_inventory'),'product_metrics':metrics_audit,'product_sources':product_sources,'topics':audit_topics,'slide_count':result['slide_count'],'promise_report':result.get('promise_report'),'coverage':result.get('coverage'),'date_filter':result.get('date_filter'),'skipped_rows':result.get('skipped_rows',[]),'narrative':result.get('narrative',''),'narrative_sources':result.get('narrative_sources',[]),'monthly_summary':result.get('monthly_summary'),'source_sheets':{'current':result.get('current_sheet'),'previous':result.get('previous_sheet'),'detail':result.get('detail_sheets'),'schema':schema_json}}
+    return {'presentation_sha256':digest,'warnings':result['warnings'],'agent_decisions':result.get('agent_decisions',[]),'source_inventory':result.get('source_inventory'),'source_columns':source_columns,'product_metrics':metrics_audit,'product_sources':product_sources,'topics':audit_topics,'slide_count':result['slide_count'],'promise_report':result.get('promise_report'),'coverage':result.get('coverage'),'date_filter':result.get('date_filter'),'skipped_rows':result.get('skipped_rows',[]),'narrative':result.get('narrative',''),'narrative_sources':result.get('narrative_sources',[]),'monthly_summary':result.get('monthly_summary'),'source_sheets':{'current':result.get('current_sheet'),'previous':result.get('previous_sheet'),'detail':result.get('detail_sheets'),'schema':schema_json}}
 
 
 if __name__=='__main__': main()
