@@ -58,13 +58,13 @@ def topic_height(topic):
 
 
 def detail_pages(topics, capacity=3_100_000, final_capacity=None):
-    """Use the fewest pages, balancing spare room among equally short plans."""
+    """Use the fewest pages and fill earlier tables first on ties."""
     if not topics:
         return []
     final_capacity = capacity if final_capacity is None else final_capacity
     heights = list(map(topic_height, topics))
     size = len(topics)
-    plans = {size: (0, 0.0, size)}
+    plans = {size: (0, size)}
     for start in range(size - 1, -1, -1):
         height = 0
         for end in range(start + 1, size + 1):
@@ -74,14 +74,14 @@ def detail_pages(topics, capacity=3_100_000, final_capacity=None):
             budget = final_capacity if end == size else capacity
             if height > budget or end not in plans:
                 continue
-            count, spare, _ = plans[end]
-            plan = (count + 1, spare + (1 - height/budget)**2, end)
-            if start not in plans or plan < plans[start]:
-                plans[start] = plan
+            page_count = plans[end][0] + 1
+            # Later candidates include more rows on this page.
+            if start not in plans or page_count <= plans[start][0]:
+                plans[start] = (page_count, end)
     pages = []
     start = 0
     while start < size:
-        end = plans[start][2]
+        end = plans[start][1]
         pages.append(topics[start:end])
         start = end
     return pages
@@ -91,6 +91,7 @@ SOURCE_HEIGHT = 252000
 SOURCE_PADDING = 115000
 EMU_PER_INCH = 914400
 DETAIL_TABLE_FIXED_HEIGHT = 1100369 + 523748
+DETAIL_TABLE_BOTTOM = 7.35
 SOURCE_MIN_TOP = 3.30
 SOURCE_BOTTOM = 7.42
 SOURCE_TABLE_GAP = 1.23
@@ -144,7 +145,7 @@ def detail_source_pages(topics, sources):
     if not topics:
         return []
     names = list(sources) or ['Источник не указан']
-    table_capacity = 5_000_000
+    table_capacity = round(DETAIL_TABLE_BOTTOM * EMU_PER_INCH) - DETAIL_TABLE_FIXED_HEIGHT
     final_capacity = 3_300_000
     compact_width = 4.01  # Two badges fit in the left column, with their gap.
     plans = []

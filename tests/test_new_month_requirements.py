@@ -189,6 +189,19 @@ def test_quote_keeps_times_and_reference_numbers_inside_customer_words():
     assert customer_quote('185 - 14:00:07 - 151245702: Пользователь 1 С 10:30 ошибка, обращение 123456789.') == 'С 10:30 ошибка, обращение 123456789.'
 
 
+def test_detail_pages_fill_earlier_table_when_page_count_is_equal():
+    from golos_mas.detail_widgets import detail_source_pages
+
+    title = 'Длинная тема с подробным описанием работы и симптомов ' * 2
+    quote = {'text': 'Цитата с описанием ситуации ' * 4}
+    topics = [{'topic': f'{i}. {title}', 'presentation_quotes': [quote, quote]} for i in range(4)]
+    sources = [f'Канал {i}' for i in range(14)]
+    first, last = detail_source_pages(topics, sources)
+    assert first == (topics[:3], [])
+    assert last[0] == topics[3:]
+    assert [name for name, *_ in last[1]] == sources
+
+
 def test_long_source_list_stays_with_last_topic_table():
     from golos_mas.detail_widgets import detail_source_pages, SOURCE_HEIGHT, EMU_PER_INCH
 
