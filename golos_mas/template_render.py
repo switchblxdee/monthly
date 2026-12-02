@@ -245,7 +245,9 @@ def contents_slide(root,cards,spans,page,total,high_count):
         number=i+1; name='Мониторинг обещаний' if owner is PROMISES_SECTION else owner
         replace_lines(card,f'{number:02} {name}',products,swatches);tree.append(card)
         tr=label.find('p:spPr/a:xfrm',N);tr.find('a:off',N).set('x',str(round((x+w-1.25)*914400)))
-        tr.find('a:off',N).set('y',str(round((y+.10)*914400)));tr.find('a:ext',N).set('cx',str(round(1.15*914400)))
+        tr.find('a:off',N).set('y',str(round((y+h-.39)*914400)));tr.find('a:ext',N).set('cx',str(round(1.15*914400)))
+        body = card.find('p:txBody/a:bodyPr', N)
+        body.attrib.update(bIns=str(round(.48*914400)), horzOverflow='clip', vertOverflow='clip')
         span = spans.get(owner)
         replace_text(label, f'Слайды {span[0]}–{span[1]}' if span else 'Нет данных')
         for rp in label.findall('.//a:rPr',N): rp.set('sz','800')

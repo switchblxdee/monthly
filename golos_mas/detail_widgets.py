@@ -1,5 +1,6 @@
 """Product detail pages: multiple topics, source widgets and template metrics."""
 import copy
+import textwrap
 import xml.etree.ElementTree as ET
 
 
@@ -37,11 +38,22 @@ def paragraph_lines(text, points, width):
     return lines
 
 
+def detail_status_lines(topic):
+    status = topic.get('status_record', {})
+    text = ' '.join(' '.join(status.get(key, '') for key in ('version', 'deadline')).split())
+    lines = textwrap.wrap(text, width=14, break_on_hyphens=False)
+    if len(lines) > 5:
+        lines = lines[:5]
+        lines[-1] = lines[-1][:13].rstrip() + '…'
+    return lines
+
+
 def topic_height(topic):
     width = 7.55  # 7.83 inches in the template, with margins and room for font substitution.
     title_lines = paragraph_lines(topic_title(topic), 12, width)
     quote_lines = sum(paragraph_lines(text, 11, width) for text in topic_quotes(topic))
-    return 180_000 + title_lines * 200_000 + quote_lines * 185_000
+    status_height = 180_000 + len(detail_status_lines(topic)) * 150_000
+    return max(status_height, 180_000 + title_lines * 200_000 + quote_lines * 185_000)
 
 
 def detail_pages(topics, capacity=3_100_000, final_capacity=None):
@@ -137,7 +149,7 @@ def detail_source_pages(topics, sources):
 
 
 def render_detail(root, topics, legend, sources, last, product_topics, number_offset=0, source_layout=()):
-    from .template_render import A, P, R, N, shapes, position, content, replace_text, product_title, source_count_label, recurrence_code, ICON_DESCRIPTIONS, remove_bottom_border
+    from .template_render import A, P, R, N, shapes, position, content, replace_text, product_title, source_count_label, recurrence_code, ICON_DESCRIPTIONS, remove_bottom_border, set_overview_cell
     from .agents import valid_signal, display_signal_count
     from .product_metrics import product_metrics, format_metric, parse_metric
 
@@ -222,7 +234,24 @@ def render_detail(root, topics, legend, sources, last, product_topics, number_of
             elif x is not None and x>8*914400 and y>3*914400:
                 if not (last and abs(x-10.65*914400)<50000 and abs(y-4.92*914400)<50000):
                     tree.remove(child)
-        elif txt=='Рабочее место SberOS': product_title(child,first['product'])
+        elif txt=='Рабочее место SberOS':
+            title = textwrap.shorten(str(first['product']), width=145, placeholder='…')
+            product_title(child, title)
+            props = child.find('p:spPr', N)
+            transform = props.find('a:xfrm', N)
+            if transform is None:
+                transform = ET.Element(f'{{{A}}}xfrm')
+                props.insert(0, transform)
+            transform.clear()
+            ET.SubElement(transform, f'{{{A}}}off', {'x':'348231', 'y':'120000'})
+            ET.SubElement(transform, f'{{{A}}}ext', {'cx':'10440000', 'cy':'450000'})
+            body = child.find('p:txBody/a:bodyPr', N)
+            body.attrib.update(wrap='square', horzOverflow='clip', vertOverflow='clip',
+                               lIns='0', rIns='0', tIns='0', bIns='0')
+            for fit in list(body):
+                if fit.tag.endswith(('}spAutoFit', '}noAutofit', '}normAutofit')):
+                    body.remove(fit)
+            ET.SubElement(body, f'{{{A}}}normAutofit')
         elif 'Источников' in txt:
             if last: replace_text(child,source_count_label(len(sources)))
             else: tree.remove(child)
@@ -387,7 +416,8 @@ def render_detail(root, topics, legend, sources, last, product_topics, number_of
             if latin is None: latin=ET.SubElement(rp,f'{{{A}}}latin')
             latin.set('typeface','SB Sans Display Semibold')
         status=topic.get('status_record',{})
-        replace_text(cells[4],' '.join(filter(None,[status.get('version',''),status.get('deadline','')])))
+        set_overview_cell(cells[4], detail_status_lines(topic), 8, 150000)
+        cells[4].find('a:tcPr', N).attrib.update(marL='310000', marR='63500')
         body=cells[1].find('a:txBody',N)
         for text in topic_quotes(topic):
             para=copy.deepcopy(body.find('a:p',N));holder=ET.Element(f'{{{A}}}tc');tmp=ET.SubElement(holder,f'{{{A}}}txBody');tmp.append(para)

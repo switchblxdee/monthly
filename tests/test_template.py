@@ -536,3 +536,15 @@ def test_overview_reserves_height_for_long_product_labels():
     label = row.find('a:tc', N)
     assert content(label) == name and len(label.findall('.//a:br', N)) >= 3
     assert int(row.get('h')) > 1_000_000
+
+
+def test_long_detail_status_reserves_row_height_and_uses_ellipsis():
+    from golos_mas.detail_widgets import detail_status_lines, topic_height
+
+    short = {'topic': 'Ошибка'}
+    long = dict(short, status_record={'version': 'Обновление компонентов платформы',
+                                      'deadline': 'Проверить интеграцию и согласовать результаты с командой'})
+    lines = detail_status_lines(long)
+    assert len(lines) == 5 and lines[-1].endswith('…')
+    assert topic_height(long) >= 180_000 + len(lines) * 150_000 > topic_height(short)
+    assert long['status_record']['deadline'].endswith('с командой')
