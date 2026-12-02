@@ -718,8 +718,8 @@ def filtered_rels(data, slide=False):
         if e.get('TargetMode')=='External' or (slide and e.get('Type','').endswith(('/notesSlide','/comments','/tags'))): r.remove(e)
     return r
 
-def make_deck(template, output, state):
-    from .detail_widgets import detail_source_pages, render_detail
+def make_deck(template, output, state, *, rendered_quotes=None):
+    from .detail_widgets import detail_quote_excerpts, detail_source_pages, render_detail
     from .source_inventory import product_source_rows
     with ZipFile(template) as source:
         src={i.filename:source.read(i.filename) for i in source.infolist() if not i.is_dir()}
@@ -779,6 +779,15 @@ def make_deck(template, output, state):
             product_pages = detail_source_pages(high, product_sources)
             offset = 0
             for i, (part, layout) in enumerate(product_pages):
+                if rendered_quotes is not None:
+                    for topic in part:
+                        for quote in detail_quote_excerpts(topic):
+                            rendered_quotes.append({
+                                'slide': len(plans) + 1,
+                                'topic_reference': {'sheet': topic['sheet'], 'row': topic['row']},
+                                'source_reference': {field: quote.get(field) for field in ('sheet', 'row', 'source')},
+                                'text': quote['text'],
+                            })
                 plans.append((12, lambda r, part=part, sources=product_sources, last=(i==len(product_pages)-1),
                               product_topics=product_topics, offset=offset, layout=layout:
                               render_detail(r, part, legend, sources, last, product_topics, offset, layout)))
@@ -882,5 +891,6 @@ def make_deck(template, output, state):
 class TemplatePresentationAgent:
     def __call__(self,state):
         output=Path(state['output']).resolve();output.parent.mkdir(parents=True,exist_ok=True)
-        count=make_deck(state['template'],output,state)
-        return {'output':str(output),'slide_count':count}
+        rendered_quotes = []
+        count=make_deck(state['template'],output,state,rendered_quotes=rendered_quotes)
+        return {'output':str(output),'slide_count':count,'rendered_quotes':rendered_quotes}

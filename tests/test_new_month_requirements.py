@@ -190,16 +190,12 @@ def test_quote_keeps_times_and_reference_numbers_inside_customer_words():
 
 
 def test_detail_pages_fill_earlier_table_when_page_count_is_equal():
-    from golos_mas.detail_widgets import detail_source_pages
+    from golos_mas.detail_widgets import detail_pages
 
     title = 'Длинная тема с подробным описанием работы и симптомов ' * 2
     quote = {'text': 'Цитата с описанием ситуации ' * 4}
     topics = [{'topic': f'{i}. {title}', 'presentation_quotes': [quote, quote]} for i in range(4)]
-    sources = [f'Канал {i}' for i in range(14)]
-    first, last = detail_source_pages(topics, sources)
-    assert first == (topics[:3], [])
-    assert last[0] == topics[3:]
-    assert [name for name, *_ in last[1]] == sources
+    assert detail_pages(topics, capacity=5_000_000, final_capacity=3_300_000) == [topics[:3], topics[3:]]
 
 
 def test_long_source_list_stays_with_last_topic_table():
@@ -243,3 +239,20 @@ def test_source_list_beyond_slide_capacity_links_to_audit_without_extra_page():
     labels = [name for name, *_ in pages[0][1]]
     assert labels[:-1] == sources[:len(labels)-1]
     assert labels[-1] == f'Ещё {len(sources) - len(labels) + 1} — в аудите'
+
+
+def test_long_excerpts_are_shortened_to_keep_two_topics_on_one_slide():
+    from golos_mas.detail_widgets import detail_source_pages
+
+    title = 'Длинная тема с подробным описанием работы и симптомов ' * 3
+    text = ('После обновления пользователи заметили ошибки и повторили проверку. ' * 3)[:180]
+    topics = [{'topic': f'Тема {i+1}. {title}', 'presentation_quotes': [{'text': text}, {'text': text}]} for i in range(2)]
+    sources = [f'Канал {j+1} поддержки команды разработчиков продукта' for j in range(8)]
+
+    [(rows, footer)] = detail_source_pages(topics, sources)
+    assert [row['topic'] for row in rows] == [topic['topic'] for topic in topics]
+    assert [row[0] for row in footer] == sources
+    assert all(row['presentation_quotes'] for row in rows)
+    excerpts = [q['text'] for row in rows for q in row['presentation_quotes']]
+    assert any(q.endswith('…') and text.startswith(q[:-1]) for q in excerpts)
+    assert all(q['text'] == text for topic in topics for q in topic['presentation_quotes'])

@@ -41,7 +41,7 @@ def test_compact_details_preserve_sources_and_rank_high_topics_by_signals(tmp_pa
         assert 'Проблема 11' in summary and 'Проблема 10' in summary and 'Проблема 9' in summary
         slides=[text(i) for i in range(1,state['slide_count']+1)]
         details=[s for s in slides if 'Темы с высоким приоритетом' in s]
-        assert len(details)==4 and all('UX отзыв' not in s for s in details)
+        assert len(details)==2 and all('UX отзыв' not in s for s in details)
         assert all('Источники:' not in s for s in details[:-1])
         assert all(name in details[-1] for name in ('Канал 0','Канал 1','Канал 2','UX чат'))
         assert all('SW!' not in s and 'приоритет октябрь!' not in s for s in details)
@@ -60,15 +60,24 @@ def test_compact_details_preserve_sources_and_rank_high_topics_by_signals(tmp_pa
         assert 'https://mapp.sberbank.ru/sberf1/page/40327' in relationships
         pns={'a':NS['a'],'p':'http://schemas.openxmlformats.org/presentationml/2006/main'}
         from golos_mas.template_render import content, position
+        from golos_mas.cli import audit_payload
+        rendered = audit_payload(state, None)['rendered_quotes']
+        assert 12 <= len(rendered) < state['coverage']['presentation_quote_rows']
+        actual_quotes = []
         for i, slide_text in enumerate(slides, 1):
             if 'Темы с высоким приоритетом' not in slide_text:
                 continue
             page = ET.fromstring(deck.read(f'ppt/slides/slide{i}.xml'))
+            actual_quotes.extend((i, (node.text or '')[1:-1]) for node in page.findall('.//a:tbl//a:t', pns)
+                                 if (node.text or '').startswith('«'))
             badges = [shape for shape in page.findall('.//p:spTree/p:sp', pns)
                       if content(shape) == '4 источника']
             assert len(badges) == 1 and position(badges[0])[0] > 8*914400
             assert badges[0].find('p:spPr/a:ln/a:prstDash', pns).get('val') == 'solid'
             assert badges[0].find('p:txBody/a:bodyPr/a:normAutofit', pns) is not None
+        assert actual_quotes == [(quote['slide'], quote['text']) for quote in rendered]
+        assert all(quote['source_reference']['sheet'] == 'SW' and quote['source_reference']['row'] >= 2
+                   for quote in rendered)
         last=ET.fromstring(deck.read(f'ppt/slides/slide{last_number}.xml'))
         footer = {content(shape).strip(): position(shape)[1]
                   for shape in last.findall('.//p:spTree/p:sp', pns)}

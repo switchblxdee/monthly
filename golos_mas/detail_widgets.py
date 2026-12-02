@@ -13,10 +13,14 @@ def topic_title(topic):
     return (segment.rpartition(' ')[0] or segment) + '…'
 
 
-def topic_quotes(topic):
+def detail_quote_excerpts(topic):
     quotes = topic.get('presentation_quotes', topic.get('quotes', [])[:2])
-    texts = [' '.join(str(quote.get('text') or '').split()) for quote in quotes]
-    return [f'«{text}»' for text in texts if text] or ['Комментарий клиента не найден']
+    return [{**quote, 'text': text} for quote in quotes
+            if (text := ' '.join(str(quote.get('text') or '').split()))]
+
+
+def topic_quotes(topic):
+    return [f'«{quote["text"]}»' for quote in detail_quote_excerpts(topic)] or ['Комментарий клиента не найден']
 
 
 def paragraph_lines(text, points, width):
@@ -144,15 +148,8 @@ def source_widget_layout(sources, top, max_width=8.11, bottom=SOURCE_BOTTOM):
     return layout, len(sources) - len(layout)
 
 
-def detail_source_pages(topics, sources):
-    if not topics:
-        return []
-    names = list(sources) or ['Источник не указан']
-    table_capacity = round(DETAIL_TABLE_BOTTOM * EMU_PER_INCH) - DETAIL_TABLE_FIXED_HEIGHT
-    final_capacity = 3_300_000
-    compact_width = 4.01  # Two badges fit in the left column, with their gap.
-    plans = []
-    for width in (8.11, compact_width, THREE_SOURCE_WIDTH):
+def detail_footer_options(names, table_capacity):
+    for width in (8.11, 4.01, THREE_SOURCE_WIDTH):
         layout, remaining = source_widget_layout(names, SOURCE_MIN_TOP, width)
         if remaining:
             continue
@@ -162,20 +159,68 @@ def detail_source_pages(topics, sources):
         for gap, right_height in ((SOURCE_TABLE_GAP, .78), (COMPACT_SOURCE_TABLE_GAP, 1.47)):
             footer_height = max(source_height, right_height)
             available = math.floor((SOURCE_BOTTOM - footer_height - gap) * EMU_PER_INCH)
-            budget = min(table_capacity, available - DETAIL_TABLE_FIXED_HEIGHT)
-            if budget < topic_height(topics[-1]):
-                continue
-            pages = detail_pages(topics, capacity=table_capacity, final_capacity=budget)
-            plans.append((pages, width, gap))
-    if plans:
-        pages, width, gap = min(plans, key=lambda plan: (len(plan[0]), plan[2] != SOURCE_TABLE_GAP))
-        layout, _ = source_widget_layout(names, source_top(pages[-1], gap), width)
-    else:
-        pages = detail_pages(topics, capacity=table_capacity, final_capacity=final_capacity)
-        top = source_top(pages[-1])
-        layout, remaining = source_widget_layout(names, top, compact_width, SOURCE_BOTTOM - SOURCE_ROW_STEP)
+            yield min(table_capacity, available - DETAIL_TABLE_FIXED_HEIGHT), width, gap
+
+
+def compact_detail_topic(topic, limit):
+    excerpts = []
+    for quote in detail_quote_excerpts(topic)[:limit]:
+        text = quote['text']
+        if len(text) > 76:
+            prefix = text[:75]
+            text = (prefix.rpartition(' ')[0] or prefix).rstrip(' …') + '…'
+        excerpts.append({**quote, 'text': text})
+    return {**topic, 'presentation_quotes': excerpts}
+
+
+def detail_source_pages(topics, sources):
+    if not topics:
+        return []
+    names = list(sources) or ['Источник не указан']
+    table_capacity = round(DETAIL_TABLE_BOTTOM * EMU_PER_INCH) - DETAIL_TABLE_FIXED_HEIGHT
+    wide_options = sorted(detail_footer_options(names, table_capacity),
+                          key=lambda option: option[2] != SOURCE_TABLE_GAP)
+    variants = [
+        topics,
+        [compact_detail_topic(topic, 2) for topic in topics],
+        [compact_detail_topic(topic, 1) for topic in topics],
+    ]
+    # Prefer keeping the source list complete. If none of the layouts can do
+    # that, keep the existing on-slide count and refer to the audit.
+    plans = []
+    for options, overflow in ((wide_options, False), ([(3_300_000, 4.01, SOURCE_TABLE_GAP)], True)):
+        for variant in variants:
+            last_height = topic_height(variant[-1])
+            for budget, width, gap in options:
+                if last_height <= budget:
+                    pages = detail_pages(variant, capacity=table_capacity, final_capacity=budget)
+                    plans.append((pages, budget, width, gap))
+        if plans:
+            break
+    pages, budget, width, gap = min(plans, key=lambda plan: len(plan[0]))
+
+    # Restore the full excerpts wherever the chosen page breaks allow them.
+    offset = 0
+    for i, page in enumerate(pages):
+        capacity = budget if i == len(pages) - 1 else table_capacity
+        spare = capacity - sum(map(topic_height, page))
+        for j, current in enumerate(page):
+            height = topic_height(current)
+            for variant in variants[:2]:
+                candidate = variant[offset + j]
+                extra = topic_height(candidate) - height
+                if extra <= spare:
+                    page[j] = candidate
+                    spare -= extra
+                    break
+        offset += len(page)
+
+    top = source_top(pages[-1], gap)
+    bottom = SOURCE_BOTTOM - SOURCE_ROW_STEP if overflow else SOURCE_BOTTOM
+    layout, remaining = source_widget_layout(names, top, width, bottom)
+    if remaining:
         note_y = layout[-1][2] + SOURCE_ROW_STEP if layout else top
-        layout.append((f'Ещё {remaining} — в аудите', .76, note_y, compact_width))
+        layout.append((f'Ещё {remaining} — в аудите', .76, note_y, width))
     return [(page, []) for page in pages[:-1]] + [(pages[-1], layout)]
 
 

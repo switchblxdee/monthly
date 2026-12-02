@@ -49,6 +49,7 @@ class ReportState(TypedDict, total=False):
     narrative_sources: list[dict[str, Any]]
     monthly_summary: dict[str, Any]
     slide_count: int
+    rendered_quotes: list[dict[str, Any]]
     source_inventory: dict[str, Any]
     source_columns: dict[str, dict[str, str]]
     agent_decisions: list[dict[str, Any]]
