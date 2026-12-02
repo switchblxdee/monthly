@@ -189,14 +189,29 @@ def test_quote_keeps_times_and_reference_numbers_inside_customer_words():
     assert customer_quote('185 - 14:00:07 - 151245702: Пользователь 1 С 10:30 ошибка, обращение 123456789.') == 'С 10:30 ошибка, обращение 123456789.'
 
 
-def test_large_source_list_continues_without_hiding_names():
+def test_long_source_list_stays_with_last_topic_table():
     from golos_mas.detail_widgets import detail_source_pages, SOURCE_HEIGHT, EMU_PER_INCH
 
-    sources = [f'Источник {i} с длинным названием для проверки вёрстки' for i in range(40)]
-    pages = detail_source_pages([{'topic': 'Проблема'}], sources)
+    sources = [f'Источник {i} с длинным названием для проверки вёрстки' for i in range(14)]
+    topics = [{'topic': f'Проблема {i}'} for i in range(7)]
+    pages = detail_source_pages(topics, sources)
     assert len(pages) > 1
-    assert [name for _, widgets in pages for name, *_ in widgets] == sources
-    for _, widgets in pages:
-        for _, x, y, width in widgets:
-            assert x + width <= 8.87 + 1e-6
-            assert y + SOURCE_HEIGHT / EMU_PER_INCH <= 7.42
+    assert all(page for page, _ in pages)
+    assert [topic for page, _ in pages for topic in page] == topics
+    assert not any(widgets for _, widgets in pages[:-1])
+    assert [name for name, *_ in pages[-1][1]] == sources
+    for _, x, y, width in pages[-1][1]:
+        assert x + width <= 8.87 + 1e-6
+        assert y + SOURCE_HEIGHT / EMU_PER_INCH <= 7.42
+
+
+def test_source_list_beyond_slide_capacity_links_to_audit_without_extra_page():
+    from golos_mas.detail_widgets import detail_source_pages
+
+    sources = [f'Источник {i} с длинным названием для проверки вёрстки' for i in range(100)]
+    topics = [{'topic': 'Проблема'}]
+    pages = detail_source_pages(topics, sources)
+    assert len(pages) == 1 and pages[0][0] == topics
+    labels = [name for name, *_ in pages[0][1]]
+    assert labels[:-1] == sources[:len(labels)-1]
+    assert labels[-1] == f'Ещё {len(sources) - len(labels) + 1} — в аудите'

@@ -1,5 +1,6 @@
 """Product detail pages: multiple topics, source widgets and template metrics."""
 import copy
+import math
 import textwrap
 import xml.etree.ElementTree as ET
 
@@ -89,14 +90,17 @@ def detail_pages(topics, capacity=3_100_000, final_capacity=None):
 SOURCE_HEIGHT = 252000
 SOURCE_PADDING = 115000
 EMU_PER_INCH = 914400
+DETAIL_TABLE_FIXED_HEIGHT = 1100369 + 523748
+SOURCE_MIN_TOP = 3.30
+SOURCE_BOTTOM = 7.42
+SOURCE_TABLE_GAP = 1.23
+SOURCE_ROW_STEP = SOURCE_HEIGHT / EMU_PER_INCH + .045
 
 
 def source_top(topics):
-    if not topics:
-        return 2.25
-    table_bottom = (1100369 + 523748 + sum(map(topic_height, topics))) / EMU_PER_INCH
+    table_bottom = (DETAIL_TABLE_FIXED_HEIGHT + sum(map(topic_height, topics))) / EMU_PER_INCH
     # Leave room above the aligned footer headings for the M-App notice.
-    return max(3.30, table_bottom + 1.23)
+    return max(SOURCE_MIN_TOP, table_bottom + SOURCE_TABLE_GAP)
 
 
 def badge_text_width(text, size):
@@ -117,37 +121,54 @@ def source_badge_text(name, width):
     return name
 
 
-def source_widget_layout(sources, top=4.92):
-    """Pack single-line, seven-millimetre badges without hiding source names."""
-    names = list(sources)
+def source_widget_layout(sources, top, max_width=8.11, bottom=SOURCE_BOTTOM):
+    """Pack single-line, seven-millimetre badges in the left footer."""
     x = .76
     y = top
     height = SOURCE_HEIGHT / EMU_PER_INCH
     layout = []
-    for source in names:
+    for source in sources:
         name = ' '.join(source.split())
-        width = min(8.11, max(.85, .46 + badge_text_width(name, 11)))
+        width = min(max_width, max(.85, .46 + badge_text_width(name, 11)))
         if x + width > 8.87 + 1e-6:
             x = .76
-            y += height + .045
-        if y + height > 7.42:
+            y += SOURCE_ROW_STEP
+        if y + height > bottom + 1e-8:
             break
         layout.append((name, x, y, width))
         x += width + .09
-    return layout, len(names) - len(layout)
+    return layout, len(sources) - len(layout)
 
 
 def detail_source_pages(topics, sources):
-    # Intermediate pages have no footer. Only the final table reserves room for it.
-    pages = detail_pages(topics, capacity=5_000_000, final_capacity=3_300_000)
-    pending = list(sources) or ['Источник не указан']
-    layout, remaining = source_widget_layout(pending, source_top(pages[-1]))
-    result = [(page, []) for page in pages[:-1]] + [(pages[-1], layout)]
-    while remaining:
-        pending = pending[-remaining:]
-        layout, remaining = source_widget_layout(pending, source_top([]))
-        result.append(([], layout))
-    return result
+    if not topics:
+        return []
+    names = list(sources) or ['Источник не указан']
+    table_capacity = 5_000_000
+    final_capacity = 3_300_000
+    compact_width = 4.01  # Two badges fit in the left column, with their gap.
+    plans = []
+    for width in (8.11, compact_width):
+        layout, remaining = source_widget_layout(names, SOURCE_MIN_TOP, width)
+        if remaining:
+            continue
+        source_height = layout[-1][2] - SOURCE_MIN_TOP + SOURCE_HEIGHT / EMU_PER_INCH
+        available = math.floor((SOURCE_BOTTOM - source_height - SOURCE_TABLE_GAP) * EMU_PER_INCH)
+        budget = min(final_capacity, available - DETAIL_TABLE_FIXED_HEIGHT)
+        if budget < topic_height(topics[-1]):
+            continue
+        pages = detail_pages(topics, capacity=table_capacity, final_capacity=budget)
+        plans.append((pages, width))
+    if plans:
+        pages, width = min(plans, key=lambda plan: len(plan[0]))
+        layout, _ = source_widget_layout(names, source_top(pages[-1]), width)
+    else:
+        pages = detail_pages(topics, capacity=table_capacity, final_capacity=final_capacity)
+        top = source_top(pages[-1])
+        layout, remaining = source_widget_layout(names, top, compact_width, SOURCE_BOTTOM - SOURCE_ROW_STEP)
+        note_y = layout[-1][2] + SOURCE_ROW_STEP if layout else top
+        layout.append((f'Ещё {remaining} — в аудите', .76, note_y, compact_width))
+    return [(page, []) for page in pages[:-1]] + [(pages[-1], layout)]
 
 
 def render_detail(root, topics, legend, sources, last, product_topics, number_offset=0, source_layout=()):
