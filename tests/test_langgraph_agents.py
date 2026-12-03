@@ -93,26 +93,15 @@ def test_reviewer_failure_is_visible_and_cannot_request_retry():
 
 
 @pytest.mark.skipif(not os.environ.get('GOLOS_TEST_TEMPLATE'), reason='Set GOLOS_TEST_TEMPLATE')
-def test_four_agents_build_and_publish_deck_with_optional_retries(tmp_path):
+def test_four_agents_use_only_analytical_model_calls(tmp_path):
     class TeamModel(Model):
         def bind_tools(self, tools):
-            available = {t.name for t in tools}
-            class Bound:
-                def __init__(self): self.inspected = False
-                def invoke(self, messages):
-                    latest = json.loads(messages[-1].content)
-                    status = latest.get('status', latest)
-                    completed = status['completed']; remaining = status['remaining']
-                    if not self.inspected and completed:
-                        name = 'inspect_report'; self.inspected = True
-                    elif 'retry_matching' in available and 'analyze_topics' in completed and 'retry_matching' not in completed:
-                        name = 'retry_matching'
-                    elif 'retry_quotes' in available and 'select_quotes' in completed and 'retry_quotes' not in completed:
-                        name = 'retry_quotes'
-                    else:
-                        name = remaining[0]
-                    return AIMessage(content='', tool_calls=[{'name': name, 'args': {}, 'id': f'call-{len(messages)}', 'type': 'tool_call'}])
-            return Bound()
+            pytest.fail('The production graph requested a model tool loop')
+
+        def invoke(self, messages):
+            super().invoke(messages)
+            return SimpleNamespace(content='{"номера":[1]}')
+
     w=Workbook(); p=w.active; p.title='P'
     p.append(['владелец','продукт','тема','кол-во сигналов','общий балл'])
     p.append(['Команда','ЦОД Балаково','Недоступность инфраструктуры Балаково',12,9])
@@ -125,10 +114,12 @@ def test_four_agents_build_and_publish_deck_with_optional_retries(tmp_path):
         'period':'ноябрь','output':str(out)})
     decisions=result['agent_decisions']
     assert [x['agent'] for x in decisions]==['data','analyst','editor','presentation']
-    assert 'retry_matching' in decisions[1]['tools'] and 'retry_quotes' in decisions[2]['tools']
-    assert decisions[3]['tools']==['build_presentation','inspect_report','validate_presentation','save_presentation']
+    assert [x['model_calls'] for x in decisions] == [0, 1, 1, 0]
+    assert all(x['orchestration_model_calls'] == 0 for x in decisions)
+    assert decisions[3]['tools']==['build_presentation','validate_presentation','save_presentation']
+    assert model.match_calls == model.quote_calls == 1
     assert result['topics'][0]['quotes'][0]['text']=='Нет доступа'
-    assert result['coverage']['quote_model_calls_attempted']==2 and out.is_file()
+    assert result['coverage']['quote_model_calls_attempted']==1 and out.is_file()
 
 
 def test_worker_cannot_skip_validation_or_loop_forever():

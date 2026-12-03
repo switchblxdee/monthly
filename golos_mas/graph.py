@@ -14,7 +14,6 @@ from .topic_mapping import TopicMappingAgent
 from .semantic_matching import SemanticMatchingAgent
 from .methodology import PrioritizationAgent
 from .review_agents import ToolReviewAgent
-from .worker_agents import ReportWorker
 from .source_inventory import SourceInventory
 
 class ReportState(TypedDict, total=False):
@@ -22,6 +21,7 @@ class ReportState(TypedDict, total=False):
     mau_boundaries: str
     topic_map_json: str | None
     semantic_map: dict
+    semantic_model_calls: int
     topic_map: dict
     promises_json: str | None
     promise_report: dict[str, Any]
@@ -100,10 +100,9 @@ class QuoteSelectionStage:
         return result
 
 def create_graph(llm=None, use_model_quotes=False, use_model_matching=False, max_quote_candidates=0, agentic=True):
-    if agentic and llm is not None:
-        if not callable(getattr(llm, 'bind_tools', None)):
-            raise ValueError('Для агентного режима модель должна поддерживать bind_tools')
+    if agentic:
         return create_agent_team(llm, use_model_quotes, use_model_matching, max_quote_candidates)
+    # Explicit programmatic review mode for callers using agentic=False.
     graph=StateGraph(ReportState)
     for name,agent in [('excel',ExcelAgent()),('source_inventory',SourceInventory()),('prioritization',PrioritizationAgent()),('topic_mapping',TopicMappingAgent()),('semantic_matching',SemanticMatchingAgent(llm,use_model_matching)),('analytics',AnalyticsAgent()),('matching_review',ToolReviewAgent(llm,'matching',retry_allowed=use_model_matching)),('statuses',StatusAgent()),('promises',PromisesAgent()),('evidence',EvidenceAgent()),('quote_selection',QuoteSelectionStage(llm,use_model_quotes,max_quote_candidates)),('evidence_review',ToolReviewAgent(llm,'evidence',allow_text=use_model_quotes,retry_allowed=use_model_quotes)),('quote_limit',QuoteLimitAgent()),('coverage',CoverageAgent()),('narrative',MonthlySummaryAgent()),('presentation',SelectPresentationAgent()),('quality',QualityAgent()),('publish',PublishAgent())]:
         graph.add_node(name,agent)
@@ -114,53 +113,66 @@ def create_graph(llm=None, use_model_quotes=False, use_model_matching=False, max
     graph.add_conditional_edges('evidence_review',lambda state: state.get('evidence_review_action','accept'),{'retry':'quote_selection','accept':'quote_limit'})
     return graph.compile()
 
-def create_agent_team(llm, use_model_quotes=False, use_model_matching=False, max_quote_candidates=0):
-    """Four tool-using workers share the typed report state and build the PPTX."""
+class SequentialReportAgent:
+    """Run one role's fixed steps and record the actual analytical model calls."""
+
+    def __init__(self, name, steps, count_model_calls=None):
+        self.name = name
+        self.steps = steps
+        self.count_model_calls = count_model_calls
+
+    def __call__(self, state):
+        current = dict(state)
+        updates = {}
+        for _, step in self.steps:
+            result = step(current)
+            current.update(result)
+            updates.update(result)
+        calls = self.count_model_calls(current) if self.count_model_calls else 0
+        updates['agent_decisions'] = [*current.get('agent_decisions', []), {
+            'agent': self.name,
+            'action': 'completed',
+            'tools': [name for name, _ in self.steps],
+            'model_calls': calls,
+            'orchestration_model_calls': 0,
+            'invalid_tool_replies': 0,
+        }]
+        return updates
+
+
+def create_agent_team(llm=None, use_model_quotes=False, use_model_matching=False, max_quote_candidates=0):
+    """Run the four report roles in order and call the model only for enabled analysis."""
     graph = StateGraph(ReportState)
-    selector = QuoteSelectionStage(llm, use_model_quotes, max_quote_candidates)
-
-    def calculate(state):
-        updates = SemanticMatchingAgent(llm, use_model_matching)(state)
-        intermediate = dict(state, **updates)
-        return {**updates, **AnalyticsAgent()(intermediate)}
-
-    def retry_matching(state):
-        return calculate(state)
-
-    def choose_quotes(state):
-        return selector(state)
-
-    def retry_quotes(state):
-        return selector(dict(state, evidence_review_action='retry'))
-
     workers = [
-        ReportWorker(llm, 'data', 'прочитай книгу и подготовь данные и методику', [
-            ('read_workbook', 'Прочитать листы Excel и проверить структуру.', ExcelAgent()),
-            ('inventory_sources', 'Сохранить полный перечень листов, число строк и источников для следующих агентов.', SourceInventory()),
-            ('apply_prioritization', 'Применить методику приоритета к темам.', PrioritizationAgent()),
-            ('prepare_mapping', 'Подготовить заданные сопоставления тем.', TopicMappingAgent())]),
-        ReportWorker(llm, 'analyst', 'сопоставь темы с сигналами и рассчитай показатели', [
-            ('analyze_topics', 'Сопоставить темы с детализацией и вычислить показатели.', calculate),
-            ('apply_statuses', 'Применить предоставленные статусы тем.', StatusAgent()),
-            ('analyze_promises', 'Обработать предоставленный реестр обещаний.', PromisesAgent())],
-            [('retry_matching', 'При несопоставленных темах повторно сопоставить их; используй до применения статусов.', retry_matching, ['analyze_topics'], ['apply_statuses'])] if use_model_matching else []),
-        ReportWorker(llm, 'editor', 'подготовь подтверждённые цитаты и текст сводки', [
-            ('collect_evidence', 'Собрать обращения и кандидатов для цитат.', EvidenceAgent()),
-            ('select_quotes', 'Выбрать цитаты из исходных обращений.', choose_quotes),
-            ('apply_quote_limit', 'Применить ограничение числа цитат.', QuoteLimitAgent()),
-            ('calculate_coverage', 'Рассчитать полноту и происхождение данных.', CoverageAgent()),
-            ('prepare_summary', 'Подготовить сводку по подтверждённым темам.', MonthlySummaryAgent())],
-            [('retry_quotes', 'Повторить выбор цитат, если необходимо; используй до ограничения цитат.', retry_quotes, ['select_quotes'], ['apply_quote_limit'])] if use_model_quotes else []),
-        ReportWorker(llm, 'presentation', 'собери, проверь и сохрани готовую презентацию', [
-            ('build_presentation', 'Создать временную презентацию по шаблону и данным отчёта.', SelectPresentationAgent()),
-            ('validate_presentation', 'Проверить структуру PPTX и содержимое отчёта.', QualityAgent()),
-            ('save_presentation', 'Сохранить проверенную презентацию по указанному пути.', PublishAgent())]),
+        SequentialReportAgent('data', [
+            ('read_workbook', ExcelAgent()),
+            ('inventory_sources', SourceInventory()),
+            ('apply_prioritization', PrioritizationAgent()),
+            ('prepare_mapping', TopicMappingAgent()),
+        ]),
+        SequentialReportAgent('analyst', [
+            ('semantic_matching', SemanticMatchingAgent(llm, use_model_matching)),
+            ('analyze_topics', AnalyticsAgent()),
+            ('apply_statuses', StatusAgent()),
+            ('analyze_promises', PromisesAgent()),
+        ], lambda state: state.get('semantic_model_calls', 0)),
+        SequentialReportAgent('editor', [
+            ('collect_evidence', EvidenceAgent()),
+            ('select_quotes', QuoteSelectionAgent(llm, use_model_quotes, max_quote_candidates)),
+            ('apply_quote_limit', QuoteLimitAgent()),
+            ('calculate_coverage', CoverageAgent()),
+            ('prepare_summary', MonthlySummaryAgent()),
+        ], lambda state: state['coverage']['quote_model_calls_attempted']),
+        SequentialReportAgent('presentation', [
+            ('build_presentation', SelectPresentationAgent()),
+            ('validate_presentation', QualityAgent()),
+            ('save_presentation', PublishAgent()),
+        ]),
     ]
+    previous = START
     for worker in workers:
         graph.add_node(worker.name, worker)
-    graph.add_edge(START, 'data')
-    graph.add_edge('data', 'analyst')
-    graph.add_edge('analyst', 'editor')
-    graph.add_edge('editor', 'presentation')
-    graph.add_edge('presentation', END)
+        graph.add_edge(previous, worker.name)
+        previous = worker.name
+    graph.add_edge(previous, END)
     return graph.compile()

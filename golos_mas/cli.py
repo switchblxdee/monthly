@@ -2,10 +2,48 @@ import argparse
 import json
 import os
 import tempfile
+from decimal import Decimal
 from pathlib import Path
 from . import __version__
 from .graph import create_graph
 from .verify import file_sha256
+
+
+class MeteredModel:
+    """Track token usage reported by the model during one CLI run."""
+
+    RATE_RUB_PER_TOKEN = Decimal(800) / 1_000_000
+
+    def __init__(self, model):
+        self.model = model
+        self.tokens = 0
+        self.counted_requests = 0
+        self.requests_without_usage = 0
+
+    def invoke(self, messages):
+        self.requests_without_usage += 1
+        response = self.model.invoke(messages)
+        usage = getattr(response, 'usage_metadata', None) or {}
+        total = usage.get('total_tokens')
+        if total is None:
+            metadata = getattr(response, 'response_metadata', None) or {}
+            total = (metadata.get('token_usage') or {}).get('total_tokens')
+        if type(total) is int and total >= 0:
+            self.tokens += total
+            self.counted_requests += 1
+            self.requests_without_usage -= 1
+        return response
+
+    def format_summary(self):
+        if self.requests_without_usage and not self.counted_requests:
+            return 'токены GigaChat: нет данных; оценка стоимости недоступна'
+        tokens = f'{self.tokens:,}'.replace(',', ' ')
+        cost = f'{self.tokens * self.RATE_RUB_PER_TOKEN:.4f}'.replace('.', ',')
+        summary = f'токены GigaChat: {tokens}; оценка стоимости: {cost} ₽'
+        if self.requests_without_usage:
+            summary += f' (учтены только ответы со статистикой; без статистики: {self.requests_without_usage})'
+        return summary
+
 
 def main():
     p=argparse.ArgumentParser(description='Голос IT: сборка отчёта из XLSX')
@@ -27,7 +65,7 @@ def main():
     p.add_argument('--gigachat-max-candidates',type=int,default=0,help='Лимит уникальных обращений на тему: 0 — без лимита')
     p.add_argument('--max-quotes-per-topic',type=int,choices=[1,2,3],default=3,help='Максимум выбранных цитат на детальных страницах темы (по умолчанию 3)')
     p.add_argument('--gigachat-quotes',action='store_true',help='Отправлять маскированные обращения во внутренний GigaChat для выбора цитат')
-    p.add_argument('--gigachat',action='store_true',help='Разрешить отправку агрегатов во внутренний GigaChat')
+    p.add_argument('--gigachat',action='store_true',help='Разрешить запросы к внутреннему GigaChat для сопоставления тем или выбора цитат')
     args=p.parse_args()
     if args.gigachat_max_candidates<0: p.error('--gigachat-max-candidates должен быть неотрицательным')
     if args.gigachat_max_candidates and not args.gigachat_quotes: p.error('--gigachat-max-candidates требует --gigachat-quotes')
@@ -48,14 +86,15 @@ def main():
     if any(path.resolve() in inputs for path in (output_path,audit_path)):
         p.error('Выходная презентация и файл аудита не должны совпадать с исходными файлами')
     llm=None
-    if args.gigachat:
+    if args.gigachat_match or args.gigachat_quotes:
         from .gigachat_config import configuration_error, configured_model, ConnectionConfigurationError
         if error:=configuration_error(): p.error(error)
         from langchain_gigachat import GigaChat
         try: llm=configured_model(GigaChat)
         except ConnectionConfigurationError as exc: p.error(str(exc))
-        if not callable(getattr(llm, 'bind_tools', None)):
-            p.error('Для агентного режима GigaChat должен поддерживать bind_tools')
+    usage = MeteredModel(llm)
+    if llm is not None:
+        llm = usage
     output_path.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix='.golos-report-', dir=output_path.parent) as workdir:
         staged_deck = Path(workdir) / 'report.pptx'
@@ -64,7 +103,8 @@ def main():
         with open(staged_audit, 'x', encoding='utf8', opener=_private_file) as handle:
             json.dump(audit_payload(result, args.schema_json), handle, ensure_ascii=False, indent=2, default=str)
         publish_report(staged_deck, staged_audit, output_path, audit_path)
-    print(f"Готово: {output_path}; слайдов: {result['slide_count']}; предупреждений: {len(result['warnings'])}; аудит: {audit_path}")
+    print(f"Готово: {output_path}; слайдов: {result['slide_count']}; предупреждений: {len(result['warnings'])}; "
+          f"аудит: {audit_path}; {usage.format_summary()}")
 
 
 def _private_file(path, flags):
