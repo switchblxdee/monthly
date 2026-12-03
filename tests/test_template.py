@@ -538,6 +538,31 @@ def test_overview_reserves_height_for_long_product_labels():
     assert int(row.get('h')) > 1_000_000
 
 
+@pytest.mark.skipif(not os.environ.get('GOLOS_TEST_TEMPLATE'), reason='Set GOLOS_TEST_TEMPLATE')
+def test_attention_overview_uses_equal_row_heights_and_reserves_legend_space():
+    from golos_mas.template_render import N, OVERVIEW_BODY_HEIGHT, overview_pages, overview_rows, table_slide, xml
+
+    with ZipFile(os.environ['GOLOS_TEST_TEMPLATE']) as template:
+        source = template.read('ppt/slides/slide6.xml')
+    items = overview_rows([
+        {'product': 'Продукт', 'topic': f'Тема {i}. ' + ('Подробное описание сбоя ' * 11 if i == 5 else ''),
+         'zone': 'потенциальный риск', 'duration': 1}
+        for i in range(10)
+    ])
+    pages = overview_pages(items, xml(source).find('.//a:tbl', N), False)
+    assert len(pages) > 1
+    assert [item for page in pages for item in page] == items
+    assert any(len(page) > 1 and items[5] in page for page in pages)
+    for i, page in enumerate(pages, 1):
+        slide = table_slide(xml(source), 'SI', page, i, len(pages))
+        frame = slide.find('.//p:graphicFrame', N)
+        header, *rows = frame.findall('.//a:tbl/a:tr', N)
+        heights = [int(row.get('h')) for row in rows]
+        assert len(set(heights)) == 1
+        assert sum(heights) <= OVERVIEW_BODY_HEIGHT
+        assert int(frame.find('p:xfrm/a:ext', N).get('cy')) == int(header.get('h')) + sum(heights)
+
+
 def test_long_detail_status_reserves_row_height_and_uses_ellipsis():
     from golos_mas.detail_widgets import detail_status_lines, topic_height
 

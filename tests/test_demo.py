@@ -1,4 +1,7 @@
 import json
+import os
+import subprocess
+import sys
 from pathlib import Path
 import pytest
 from zipfile import ZipFile
@@ -10,6 +13,43 @@ def test_demo_does_not_replace_existing_directory(tmp_path):
     folder=tmp_path/'exists';folder.mkdir();marker=folder/'important.txt';marker.write_text('original')
     with pytest.raises(FileExistsError): create_demo(folder)
     assert marker.read_text()=='original'
+
+
+@pytest.mark.skipif(not os.environ.get('GOLOS_TEST_TEMPLATE'), reason='Set GOLOS_TEST_TEMPLATE')
+@pytest.mark.parametrize('detail_sheet', ['SH', 'SI', 'SD', 'SU', 'SW', 'прочее'])
+def test_cli_builds_templated_report_with_only_one_detail_sheet(tmp_path, detail_sheet):
+    from openpyxl import Workbook
+
+    book = Workbook()
+    priority = book.active
+    priority.title = 'приоритет ноябрь'
+    priority.append(['владелец', 'продукт', 'тема', 'MAU', 'кол-во сигналов', 'общий балл'])
+    priority.append(['Команда', 'Продукт А', 'Проблема на входе', 1200, 3, 10])
+    details = book.create_sheet(detail_sheet)
+    details.append(['дата', 'источник', 'продукт', 'тема', 'маскированный текст из источника', 'лайки', 'сигнал'])
+    details.append(['01.11.2026', 'Чат команды', 'Продукт А', 'Проблема на входе', 'Не могу войти в приложение', 2, 3])
+    details.append(['01.10.2026', 'Старый чат', 'Продукт А', 'Проблема на входе', 'Старое обращение', 20, 21])
+    source = tmp_path / 'input.xlsx'
+    deck = tmp_path / 'report.pptx'
+    book.save(source)
+
+    run = subprocess.run(
+        [sys.executable, '-m', 'golos_mas.cli', str(source), '--template', os.environ['GOLOS_TEST_TEMPLATE'],
+         '--output', str(deck)],
+        capture_output=True, text=True, timeout=120,
+    )
+    assert run.returncode == 0, run.stderr
+    audit = json.loads(deck.with_suffix('.audit.json').read_text(encoding='utf-8'))
+    assert audit['source_sheets']['detail'] == [detail_sheet]
+    assert audit['date_filter']['report_month'] == '2026-11'
+    assert audit['coverage']['signal_sum'] == 3
+    quote, = audit['rendered_quotes']
+    assert quote['source_reference'] == {'sheet': detail_sheet, 'row': 2, 'source': 'Чат команды'}
+    with ZipFile(deck) as pptx:
+        slide = pptx.read(f"ppt/slides/slide{quote['slide']}.xml").decode()
+    assert 'Не могу войти в приложение' in slide
+    assert 'Чат команды' in slide
+    assert 'Старое обращение' not in slide
 
 
 @pytest.mark.skipif(not __import__('os').environ.get('GOLOS_TEST_TEMPLATE'),reason='Set GOLOS_TEST_TEMPLATE to the original example deck')

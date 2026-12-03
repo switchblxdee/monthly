@@ -14,6 +14,7 @@ PR='http://schemas.openxmlformats.org/package/2006/relationships'
 CT='http://schemas.openxmlformats.org/package/2006/content-types'
 N={'p':P,'a':A,'r':R,'pr':PR}
 PROMISES_SECTION=object()
+OVERVIEW_BODY_HEIGHT = 4_059_000
 for k,v in [('p',P),('a',A),('r',R)]: ET.register_namespace(k,v)
 
 def xml(data): return ET.fromstring(data)
@@ -335,15 +336,23 @@ def overview_row_layout(item, widths, show_product, ux):
 
 def overview_pages(rows, table, ux):
     widths = overview_column_widths(table, ux)
-    pages=[]; current=[]; used=0
+    pages = []
+    current = []
+    used = tallest = 0
     for row in rows:
         show_product = not current or row['_product_key'] != current[-1]['_product_key']
         _, height = overview_row_layout(row, widths, show_product, ux)
-        if current and used+height>4059000:
-            pages.append(current);current=[];used=0
+        page_height = used + height if ux else (len(current) + 1) * max(tallest, height)
+        if current and page_height > OVERVIEW_BODY_HEIGHT:
+            pages.append(current)
+            current = []
+            used = tallest = 0
             _, height = overview_row_layout(row, widths, True, ux)
-        current.append(row);used+=height
-    if current: pages.append(current)
+        current.append(row)
+        used += height
+        tallest = max(tallest, height)
+    if current:
+        pages.append(current)
     return pages
 
 
@@ -586,6 +595,8 @@ def table_slide(root,owner,items,page_no,page_total,ux=False):
         start=end
     layouts = [overview_row_layout(item, widths, index in spans, ux) for index, item in enumerate(items)]
     heights = [height for _, height in layouts]
+    if not ux and heights:
+        heights = [max(heights)] * len(heights)
     frame_transform=frame.find('p:xfrm',N)
     frame.find('p:xfrm/a:ext',N).set('cy',str(int(rows[0].get('h'))+sum(heights)))
     for background in tree.findall('p:sp',N):
