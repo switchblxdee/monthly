@@ -59,7 +59,7 @@ class QualityAgent:
         for entry in owners_by_product.values():
             if len(entry['owners'])>1:
                 warnings.append(f"{entry['ref']}: одно название продукта встречается у нескольких владельцев; в общем количестве названий продукт учтён один раз")
-        from .product_metrics import product_metrics
+        from .product_metrics import product_metrics, product_signal_values
         from .source_inventory import product_source_rows
         products={}
         for topic in state['topics']:
@@ -69,6 +69,8 @@ class QualityAgent:
             refs=product_source_rows(topics,state.get('signals',[]),len(owners_by_product.get(product,{}).get('owners',set()))<=1)
             if any(ref['basis']=='product' for ref in refs):
                 warnings.append(f"{topics[0]['sheet']}!{topics[0]['row']}: источники дополнены по названию продукта; связи отдельных обращений с темами не предполагаются")
+            if len(product_signal_values(topics)) > 1:
+                warnings.append(f"{topics[0]['sheet']}!{topics[0]['row']}: конфликт значений в столбце «Количество сигналов по продукту»")
             for field,detail in product_metrics(topics).items():
                 if detail['conflict'] or detail['invalid_references']:
                     warnings.append(f"{topics[0]['sheet']}!{topics[0]['row']}: {field}: есть некорректные или различающиеся значения по продукту. Сверьте наблюдаемые значения в product_metrics аудита")

@@ -12,6 +12,7 @@ from openpyxl import load_workbook
 from openpyxl.utils.cell import column_index_from_string, get_column_letter
 from .periods import parse_month, previous_month, discover_priority_sheet, dated_priority_months, format_period, priority_sheet_period
 from .source_inventory import compatible_owner
+from .workbook_input import readable_workbook
 
 
 def norm(x):
@@ -63,6 +64,10 @@ COLUMN_ALIASES = {
     'support': ('ответы поддержки',),
     'comment': ('комментарий', 'комментарии'),
     'summary_status': ('статус для summary', 'статус митигации', 'статус'),
+    'product_signal_count': ('количество сигналов по продукту', 'кол-во сигналов по продукту'),
+    'criticality': ('уровень критичности темы', 'уровень критичности'),
+    'opinion_presence': ('наличие в промнении', 'наличие темы в промнении', 'наличие темы в промнение', 'наличие в про мнении'),
+    'control': ('контроль',), 'mitigation_term': ('срок митигации',),
     'csat': ('csat',), 'csat_delta': ('дельта csat', 'динамика csat', 'изменение csat', 'csat дельта', 'δ csat', '∆ csat'),
     'opinion_score': ('промнение', 'про мнение'),
     'opinion_delta': ('дельта промнения', 'дельта промнение', 'дельта про мнения', 'динамика промнения', 'изменение промнения', 'промнение дельта', 'δ промнения', '∆ промнения'),
@@ -178,7 +183,7 @@ def sheet_rows(ws, kind, warnings=None, override=None, skipped_refs=None, raw_ws
         warnings.append(f'Лист {ws.title}: пропущено {len(skipped)} строк без продукта или темы (например: {examples})')
 
 
-def annotate_uncached_formulas(path,sheet_name,columns,topics,warnings,keys=('mau','count','signals_score','duration','impact','score','csat','csat_delta','opinion_score','opinion_delta','comment','summary_status'),raw_workbook=None):
+def annotate_uncached_formulas(path,sheet_name,columns,topics,warnings,keys=('mau','count','signals_score','duration','impact','score','csat','csat_delta','opinion_score','opinion_delta','comment','summary_status','product_signal_count','criticality','opinion_presence','control','mitigation_term'),raw_workbook=None):
     """Distinguish a truly empty field from a formula with no saved result."""
     relevant=[key for key in keys if columns.get(key) is not None]
     pending={t['row']:t for t in topics if any(t.get(key) is None for key in relevant)}
@@ -223,7 +228,11 @@ def annotate_skipped_key_formulas(path, skipped_rows, columns_by_sheet, warnings
 
 class ExcelAgent:
     def __call__(self, state):
-        path=Path(state['workbook']);target=state.get('report_month')
+        with readable_workbook(state['workbook']) as path:
+            return self.read(state, path)
+
+    def read(self, state, path):
+        target=state.get('report_month')
         if target: parse_month(target)
         wb=load_workbook(path,read_only=True,data_only=True)
         warnings=[];skipped_rows=[];columns_by_sheet={};raw_workbook=None
@@ -606,9 +615,6 @@ class QuoteLimitAgent:
             topic['presentation_quotes'] = []
             topic['presentation_quote_originals'] = [dict(quote) for quote,_ in displayed]
             for quote,value in displayed:
-                if len(value) > 180:
-                    value = value[:179].rsplit(' ', 1)[0] or value[:179]
-                    value = value.rstrip() + '…'
                 topic['presentation_quotes'].append({**quote, 'text': value})
             shown={(q['sheet'],q['row']) for q,_ in displayed}
             topic['presentation_omitted_quote_references'] = [

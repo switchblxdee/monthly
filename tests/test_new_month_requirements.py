@@ -241,18 +241,66 @@ def test_source_list_beyond_slide_capacity_links_to_audit_without_extra_page():
     assert labels[-1] == f'Ещё {len(sources) - len(labels) + 1} — в аудите'
 
 
-def test_long_excerpts_are_shortened_to_keep_two_topics_on_one_slide():
+def test_long_excerpts_continue_without_truncating_the_text():
     from golos_mas.detail_widgets import detail_source_pages
 
-    title = 'Длинная тема с подробным описанием работы и симптомов ' * 3
-    text = ('После обновления пользователи заметили ошибки и повторили проверку. ' * 3)[:180]
-    topics = [{'topic': f'Тема {i+1}. {title}', 'presentation_quotes': [{'text': text}, {'text': text}]} for i in range(2)]
-    sources = [f'Канал {j+1} поддержки команды разработчиков продукта' for j in range(8)]
+    title = 'Длинная тема с подробным описанием работы и симптомов'
+    text = ' '.join(f'фрагмент{i}' for i in range(500))
+    topic = {'topic': title, 'presentation_quotes': [{'text': text}]}
+    pages = detail_source_pages([topic], ['Канал команды'])
+    assert len(pages) > 1
+    rows = [row for page, _ in pages for row in page]
+    assert all(row['_detail_number'] == 1 for row in rows)
+    assert ' '.join(q['text'] for row in rows for q in row['presentation_quotes']) == text
+    assert pages[-1][1][0][0] == 'Канал команды'
 
-    [(rows, footer)] = detail_source_pages(topics, sources)
-    assert [row['topic'] for row in rows] == [topic['topic'] for topic in topics]
-    assert [row[0] for row in footer] == sources
-    assert all(row['presentation_quotes'] for row in rows)
-    excerpts = [q['text'] for row in rows for q in row['presentation_quotes']]
-    assert any(q.endswith('…') and text.startswith(q[:-1]) for q in excerpts)
-    assert all(q['text'] == text for topic in topics for q in topic['presentation_quotes'])
+
+@pytest.mark.skipif(not os.environ.get('GOLOS_TEST_TEMPLATE'), reason='Set GOLOS_TEST_TEMPLATE')
+def test_updated_excel_columns_and_detail_design(tmp_path):
+    from golos_mas.cli import audit_payload
+    from golos_mas.template_render import N, content
+
+    book = Workbook()
+    priority = book.active
+    priority.title = 'приоритет ноябрь 2026'
+    priority.append(['владелец', 'продукт', 'тема', 'MAU', 'общий балл', 'длительность',
+                     'Количество сигналов по продукту', 'Уровень критичности темы',
+                     'Наличие темы в ПроМнении', 'Контроль', 'Срок митигации', 'CSAT', 'Дельта CSAT'])
+    priority.append(['Команда', 'Продукт А', 'Проблема на входе', 8300, 10, 3, 2662,
+                     'Высокий', 1, 'АйболИТ+ и Мониторинг обещаний', 'Релиз 3.7.0', 2.8, .9999999999999998])
+    priority.append(['Команда', 'Продукт А', 'Медленный запуск', 8300, 9, 2, 2662,
+                     'Высокий', 0, 'Бэклог команды', '1Q 2027', None, None])
+    priority.append(['Команда', 'Продукт А', 'Низкий риск', 8300, 5, 1, 2662,
+                     'Средний', None, None, 'Текущие ограничения', None, None])
+    details = book.create_sheet('SW')
+    details.append(['дата', 'источник', 'продукт', 'тема', 'маскированный текст из источника', 'сигнал'])
+    quote = ' '.join(f'фрагмент{i}' for i in range(500))
+    for theme, source, text in [('Проблема на входе', 'Чат важной темы', quote),
+                                ('Медленный запуск', 'Чат важной темы', 'Долго загружается приложение'),
+                                ('Низкий риск', 'Чат риска', 'Короткое обращение'),
+                                ('Вне дайджеста', 'Чат вне дайджеста', 'Дополнительная запись')]:
+        details.append(['01.11.2026', source, 'Продукт А', theme, text, 1])
+    workbook = tmp_path / 'input.xls'
+    book.save(workbook)  # R7 may use an .xls suffix for XLSX content.
+    deck = tmp_path / 'report.pptx'
+    state = create_graph().invoke({'workbook': str(workbook), 'template': os.environ['GOLOS_TEST_TEMPLATE'],
+                                   'output': str(deck)})
+    audit = audit_payload(state, None)
+    assert audit['topics'][0]['criticality'] == 'Высокий'
+    assert ' '.join(q['text'] for q in audit['rendered_quotes'] if q['source_reference']['row'] == 2) == quote
+    assert set(audit['product_sources'][0]['product_signal_values']) == {2662}
+    assert {ref['source'] for ref in audit['product_sources'][0]['high_attention_references']} == {'Чат важной темы'}
+    with ZipFile(deck) as pptx:
+        pages = [ET.fromstring(pptx.read(f'ppt/slides/slide{i}.xml')) for i in range(1, state['slide_count'] + 1)]
+    overview = next(page for page in pages if 'Темы, требующие внимания (' in content(page))
+    legend_icons = {pic.find('p:nvPicPr/p:cNvPr', N).get('descr') for pic in overview.findall('.//p:pic', N)}
+    assert {'АйболИТ+', 'Мониторинг обещаний', 'Бэклог команды', 'Релиз',
+            'Текущие ограничения', 'Упоминание в ПроМнении'} <= legend_icons
+    text = content(overview)
+    assert '3.7.0' in text and '1Q 2027' in text
+    detail_pages = [page for page in pages if 'Темы с высоким приоритетом' in content(page)]
+    assert all({'8 300 MAU', '3 источника', '2 662 сигналов'} <= {t.text for t in page.findall('.//a:t', N)}
+               for page in detail_pages)
+    footer = content(detail_pages[-1])
+    assert all(label in footer for label in ('Чат важной темы', 'CSAT', '2,8', '+1'))
+    assert all(label not in footer for label in ('Чат риска', 'Чат вне дайджеста', 'ПроМнение'))

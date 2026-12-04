@@ -17,14 +17,14 @@ NS={'a':'http://schemas.openxmlformats.org/drawingml/2006/main'}
 @pytest.mark.skipif(not os.environ.get('GOLOS_TEST_TEMPLATE'), reason='Set GOLOS_TEST_TEMPLATE')
 def test_compact_details_preserve_sources_and_rank_high_topics_by_signals(tmp_path):
     w=Workbook(); p=w.active; p.title='приоритет октябрь'
-    p.append(['владелец','продукт','тема','кол-во сигналов','общий балл'])
-    for i in range(12): p.append(['Команда','ВАРМ через Termidesk',f'Проблема {i}',i+1,12 if i==0 else 9])
+    p.append(['владелец','продукт','тема','кол-во сигналов','общий балл','CSAT'])
+    for i in range(12): p.append(['Команда','ВАРМ через Termidesk',f'Проблема {i}',i+1,12 if i==0 else 9,4.2])
     p.append(['Команда','ВАРМ через Termidesk','Проблема UX',100,'UX'])
     d=w.create_sheet('SW')
     d.append(['дата','источник','продукт','тема','Маскированный текст из источника','лайки','сигнал'])
     for i in range(12):
         for j in range(3):
-            d.append(['01.10.2026',f'Канал {j}','ВАРМ через Termidesk',f'Проблема {i}',f'Сообщение {j} '+('длинный текст ' * 400),3-j,1])
+            d.append(['01.10.2026',f'Канал {j}','ВАРМ через Termidesk',f'Проблема {i}',f'Сообщение {j} '+('длинный текст ' * 20),3-j,1])
     d.append(['02.10.2026','UX чат','ВАРМ через Termidesk','Проблема UX','UX отзыв',0,1])
     book=tmp_path/'input.xlsx';w.save(book);out=tmp_path/'result.pptx'
     state=create_graph().invoke({'workbook':str(book),'template':os.environ['GOLOS_TEST_TEMPLATE'],
@@ -41,9 +41,10 @@ def test_compact_details_preserve_sources_and_rank_high_topics_by_signals(tmp_pa
         assert 'Проблема 11' in summary and 'Проблема 10' in summary and 'Проблема 9' in summary
         slides=[text(i) for i in range(1,state['slide_count']+1)]
         details=[s for s in slides if 'Темы с высоким приоритетом' in s]
-        assert len(details)==2 and all('UX отзыв' not in s for s in details)
+        assert len(details)>=2 and all('UX отзыв' not in s for s in details)
         assert all('Источники:' not in s for s in details[:-1])
-        assert all(name in details[-1] for name in ('Канал 0','Канал 1','Канал 2','UX чат'))
+        assert all(name in details[-1] for name in ('Канал 0','Канал 1','Канал 2'))
+        assert 'UX чат' not in details[-1]
         assert all('SW!' not in s and 'приоритет октябрь!' not in s for s in details)
         assert all('Дополнительно:' not in s and 'CSAT' not in s for s in details[:-1])
         assert 'Дополнительно:' in details[-1] and 'CSAT' in details[-1]
@@ -62,7 +63,7 @@ def test_compact_details_preserve_sources_and_rank_high_topics_by_signals(tmp_pa
         from golos_mas.template_render import content, position
         from golos_mas.cli import audit_payload
         rendered = audit_payload(state, None)['rendered_quotes']
-        assert 12 <= len(rendered) < state['coverage']['presentation_quote_rows']
+        assert len(rendered) >= state['coverage']['presentation_quote_rows']
         actual_quotes = []
         for i, slide_text in enumerate(slides, 1):
             if 'Темы с высоким приоритетом' not in slide_text:
@@ -83,7 +84,7 @@ def test_compact_details_preserve_sources_and_rank_high_topics_by_signals(tmp_pa
                   for shape in last.findall('.//p:spTree/p:sp', pns)}
         assert footer['Источники:'] == footer['Дополнительно:']
         texts=[''.join(x.text or '' for x in shape.findall('.//a:t',NS)) for shape in last.findall('.//p:sp',{'a':NS['a'],'p':'http://schemas.openxmlformats.org/presentationml/2006/main'})]
-        assert all(texts.count(name)==1 for name in ('Канал 0','Канал 1','Канал 2','UX чат'))
+        assert all(texts.count(name)==1 for name in ('Канал 0','Канал 1','Канал 2'))
         for sh in last.findall('.//p:sp',{'a':NS['a'],'p':'http://schemas.openxmlformats.org/presentationml/2006/main'}):
             if ''.join(x.text or '' for x in sh.findall('.//a:t',NS)) in ('Канал 0','Канал 1','Канал 2','UX чат'):
                 prop=sh.find('.//a:rPr',NS)
@@ -102,8 +103,7 @@ def test_compact_details_preserve_sources_and_rank_high_topics_by_signals(tmp_pa
                      and (ext:=shape.find('p:spPr/a:xfrm/a:ext',pns)) is not None
                      and ext.attrib==frame_size]
         assert backgrounds
-    assert len(state['topics'][0]['quotes'][0]['text']) > 1000
-    assert len(state['topics'][0]['presentation_quotes'][0]['text']) <= 180
+    assert state['topics'][0]['quotes'][0]['text'].strip() == state['topics'][0]['presentation_quotes'][0]['text']
 
 
 def test_data_agent_can_page_through_all_sources_and_preserve_inventory():

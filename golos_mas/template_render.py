@@ -15,13 +15,16 @@ CT='http://schemas.openxmlformats.org/package/2006/content-types'
 N={'p':P,'a':A,'r':R,'pr':PR}
 PROMISES_SECTION=object()
 OVERVIEW_BODY_HEIGHT = 4_059_000
+ATTENTION_ROW_HEIGHT = 396_000
+ATTENTION_CELL_MARGIN = 18_000
+ATTENTION_MAX_ROWS = 10
 for k,v in [('p',P),('a',A),('r',R)]: ET.register_namespace(k,v)
 
 def xml(data): return ET.fromstring(data)
 def source_count_label(count):
     last_two=count%100
     word='источников' if 11<=last_two<=14 else {1:'источник',2:'источника',3:'источника',4:'источника'}.get(count%10,'источников')
-    return f'{count} {word}'
+    return f"{count:,} {word}".replace(',', ' ')
 
 def product_title(shape, value):
     text=str(value);replace_text(shape,text)
@@ -307,7 +310,8 @@ def overview_row_layout(item, widths, show_product, ux):
     product_size = max(8, min(12, round(650 / max(1, len(product)))))
     status = item.get('status_record', {})
     timing = ' '.join(status.get(key, '') for key in ('version', 'deadline')).strip()
-    timing = textwrap.shorten(timing, width=110, placeholder='…')
+    if ux:
+        timing = textwrap.shorten(timing, width=110, placeholder='…')
     values = [(product if show_product else '', product_size), (str(item['topic']), 10)]
     if not ux:
         values.append((item['zone'], 10))
@@ -317,40 +321,44 @@ def overview_row_layout(item, widths, show_product, ux):
     height = 530000
     for column, ((value, points), width) in enumerate(zip(values, widths)):
         # Wrap explicitly to leave a margin for font differences between editors.
-        chars = max(1, int((width - 210000) / (12700 * points * .64)))
         text = ' '.join(value.split())
-        lines = textwrap.wrap(text, width=chars, break_on_hyphens=False)
-        if not ux and column == 2:
-            lines = value.split()
+        if not ux and column == 1 and item.get('status_record', {}).get('promnenie'):
+            width -= 200000
+        while True:
+            chars = max(1, int((width - 210000) / (12700 * points * .64)))
+            lines = value.split() if not ux and column == 2 else textwrap.wrap(text, width=chars, break_on_hyphens=False)
+            line_height = round(points * (1.35 if ux else 1.20) * 12700)
+            if ux or len(lines) * line_height <= ATTENTION_ROW_HEIGHT - 2 * ATTENTION_CELL_MARGIN or points <= 4:
+                break
+            points -= 1
         cursor = 0
         for index, line in enumerate(lines):
             cursor += len(line)
             if text[cursor:cursor + 1] == ' ':
                 lines[index] += ' '
                 cursor += 1
-        line_height = round(points * 1.35 * 12700)
         height = max(height, 190000 + len(lines) * line_height)
         layout.append((lines, points, line_height))
-    return layout, height
+    return layout, height if ux else ATTENTION_ROW_HEIGHT
 
 
 def overview_pages(rows, table, ux):
+    if not ux:
+        return [rows[start:start+ATTENTION_MAX_ROWS] for start in range(0, len(rows), ATTENTION_MAX_ROWS)]
     widths = overview_column_widths(table, ux)
     pages = []
     current = []
-    used = tallest = 0
+    used = 0
     for row in rows:
         show_product = not current or row['_product_key'] != current[-1]['_product_key']
         _, height = overview_row_layout(row, widths, show_product, ux)
-        page_height = used + height if ux else (len(current) + 1) * max(tallest, height)
-        if current and page_height > OVERVIEW_BODY_HEIGHT:
+        if current and used + height > OVERVIEW_BODY_HEIGHT:
             pages.append(current)
             current = []
-            used = tallest = 0
+            used = 0
             _, height = overview_row_layout(row, widths, True, ux)
         current.append(row)
         used += height
-        tallest = max(tallest, height)
     if current:
         pages.append(current)
     return pages
@@ -595,8 +603,6 @@ def table_slide(root,owner,items,page_no,page_total,ux=False):
         start=end
     layouts = [overview_row_layout(item, widths, index in spans, ux) for index, item in enumerate(items)]
     heights = [height for _, height in layouts]
-    if not ux and heights:
-        heights = [max(heights)] * len(heights)
     frame_transform=frame.find('p:xfrm',N)
     frame.find('p:xfrm/a:ext',N).set('cy',str(int(rows[0].get('h'))+sum(heights)))
     for background in tree.findall('p:sp',N):
@@ -618,6 +624,11 @@ def table_slide(root,owner,items,page_no,page_total,ux=False):
             row.remove(cells[2]);cells=row.findall('a:tc',N)
         for cell, (lines, points, line_height) in zip(cells, layouts[row_number][0]):
             set_overview_cell(cell, lines, points, line_height)
+            if not ux:
+                margin = str(ATTENTION_CELL_MARGIN)
+                cell.find('a:tcPr', N).attrib.update(marT=margin, marB=margin)
+        if not ux and status.get('promnenie'):
+            cells[1].find('a:tcPr', N).set('marL', '260000')
         if row_number in spans and spans[row_number]>1: cells[0].set('rowSpan',str(spans[row_number]))
         elif row_number not in spans: cells[0].set('vMerge','1')
         if not ux:
@@ -649,7 +660,7 @@ def table_slide(root,owner,items,page_no,page_total,ux=False):
             put_icon(name,control_start+888360*(i+1)/(len(controls)+1), .65 if len(controls)>3 else 1)
         mitigation=status.get('mitigation')
         if mitigation: put_icon(mitigation,control_start+888360+130000)
-        if status.get('promnenie'): put_icon('promnenie',485888+1246136-130000)
+        if status.get('promnenie'): put_icon('promnenie',485888+1246136+130000)
     apply_product_borders(table, spans)
     return root
 
@@ -787,7 +798,9 @@ def make_deck(template, output, state, *, rendered_quotes=None):
             if not high: continue
             refs=product_source_rows(product_topics,state.get('signals',[]),len(product_owners[product_key(product_topics[0]['product'])])==1)
             product_sources=list(dict.fromkeys(str(r.get('source') or '').strip() for r in refs if str(r.get('source') or '').strip()))
-            product_pages = detail_source_pages(high, product_sources)
+            high_sources = list(dict.fromkeys(str(r['source']).strip() for r in product_source_rows(high, [])
+                                             if str(r.get('source') or '').strip()))
+            product_pages = detail_source_pages(high, high_sources)
             offset = 0
             for i, (part, layout) in enumerate(product_pages):
                 if rendered_quotes is not None:

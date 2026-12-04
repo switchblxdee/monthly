@@ -5,11 +5,23 @@ FIELDS=('csat','csat_delta','opinion_score','opinion_delta')
 
 def parse_metric(value):
     if value is None or isinstance(value,bool): return None
+    if isinstance(value, float):
+        value = format(value, '.12g')
     text=''.join(str(value).split()).replace(',', '.').replace('−', '-').replace('–', '-')
     if not text: return None
     try: number=Decimal(text)
     except InvalidOperation: return None
     return number if number.is_finite() else None
+
+
+def product_signal_values(topics):
+    values = {}
+    for topic in topics:
+        value = parse_metric(topic.get('product_signal_count'))
+        if value is not None and value >= 0 and value == value.to_integral_value():
+            values.setdefault(int(value), []).append({'sheet': topic['sheet'], 'row': topic['row']})
+    return values
+
 
 def product_metrics(topics):
     result={}

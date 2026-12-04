@@ -7,12 +7,18 @@ from itertools import zip_longest
 from pathlib import Path
 from openpyxl import load_workbook
 from .agents import COLUMN_ALIASES, load_schema_config, resolve_columns, locate, norm
+from .workbook_input import readable_workbook
 
 class WorksheetRangeMismatch(ValueError):
     pass
 
 
 def inspect_workbook(path,max_rows=100000,schema_path=None):
+    with readable_workbook(path) as readable:
+        return inspect_readable_workbook(readable, max_rows, schema_path)
+
+
+def inspect_readable_workbook(path, max_rows, schema_path):
     if max_rows<1: raise ValueError('max_rows должен быть положительным')
     values=load_workbook(path,read_only=True,data_only=True)
     formulas=None

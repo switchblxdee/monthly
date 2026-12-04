@@ -55,6 +55,8 @@ def detail_status_lines(topic):
 
 def topic_height(topic):
     width = 7.55  # 7.83 inches in the template, with margins and room for font substitution.
+    if topic.get('status_record', {}).get('promnenie'):
+        width = 7.44
     title_lines = paragraph_lines(topic_title(topic), 12, width)
     quote_lines = sum(paragraph_lines(text, 11, width) for text in topic_quotes(topic))
     status_height = 180_000 + len(detail_status_lines(topic)) * 150_000
@@ -162,15 +164,29 @@ def detail_footer_options(names, table_capacity):
             yield min(table_capacity, available - DETAIL_TABLE_FIXED_HEIGHT), width, gap
 
 
-def compact_detail_topic(topic, limit):
-    excerpts = []
-    for quote in detail_quote_excerpts(topic)[:limit]:
-        text = quote['text']
-        if len(text) > 76:
-            prefix = text[:75]
-            text = (prefix.rpartition(' ')[0] or prefix).rstrip(' …') + '…'
-        excerpts.append({**quote, 'text': text})
-    return {**topic, 'presentation_quotes': excerpts}
+def split_detail_topic(topic, capacity):
+    if topic_height(topic) <= capacity:
+        return [topic]
+    parts = []
+    for quote in detail_quote_excerpts(topic):
+        remaining = quote['text']
+        while remaining:
+            lo, hi = 1, len(remaining)
+            while lo <= hi:
+                end = (lo + hi) // 2
+                candidate = {**topic, 'presentation_quotes': [{**quote, 'text': remaining[:end]}]}
+                if topic_height(candidate) <= capacity:
+                    lo = end + 1
+                else:
+                    hi = end - 1
+            if hi < 1:
+                raise ValueError('Недостаточно места для продолжения комментария')
+            cut = hi if hi == len(remaining) else remaining.rfind(' ', 0, hi + 1)
+            if cut <= 0:
+                cut = hi
+            parts.append({**topic, 'presentation_quotes': [{**quote, 'text': remaining[:cut]}]})
+            remaining = remaining[cut:].lstrip()
+    return parts
 
 
 def detail_source_pages(topics, sources):
@@ -178,42 +194,30 @@ def detail_source_pages(topics, sources):
         return []
     names = list(sources) or ['Источник не указан']
     table_capacity = round(DETAIL_TABLE_BOTTOM * EMU_PER_INCH) - DETAIL_TABLE_FIXED_HEIGHT
-    wide_options = sorted(detail_footer_options(names, table_capacity),
-                          key=lambda option: option[2] != SOURCE_TABLE_GAP)
-    variants = [
-        topics,
-        [compact_detail_topic(topic, 2) for topic in topics],
-        [compact_detail_topic(topic, 1) for topic in topics],
-    ]
-    # Prefer keeping the source list complete. If none of the layouts can do
-    # that, keep the existing on-slide count and refer to the audit.
-    plans = []
-    for options, overflow in ((wide_options, False), ([(3_300_000, 4.01, SOURCE_TABLE_GAP)], True)):
-        for variant in variants:
-            last_height = topic_height(variant[-1])
-            for budget, width, gap in options:
-                if last_height <= budget:
-                    pages = detail_pages(variant, capacity=table_capacity, final_capacity=budget)
-                    plans.append((pages, budget, width, gap))
-        if plans:
-            break
-    pages, budget, width, gap = min(plans, key=lambda plan: len(plan[0]))
+    # Keep the complete list whenever the footer leaves room for a quote row.
+    minimum_final = topic_height({**topics[-1], 'presentation_quotes': []})
+    options = [(budget, width, gap) for budget, width, gap in detail_footer_options(names, table_capacity)
+               if budget >= minimum_final]
+    overflow = not options
+    if overflow:
+        options = [(3_300_000, 4.01, SOURCE_TABLE_GAP)]
 
-    # Restore the full excerpts wherever the chosen page breaks allow them.
-    offset = 0
-    for i, page in enumerate(pages):
-        capacity = budget if i == len(pages) - 1 else table_capacity
-        spare = capacity - sum(map(topic_height, page))
-        for j, current in enumerate(page):
-            height = topic_height(current)
-            for variant in variants[:2]:
-                candidate = variant[offset + j]
-                extra = topic_height(candidate) - height
-                if extra <= spare:
-                    page[j] = candidate
-                    spare -= extra
-                    break
-        offset += len(page)
+    plans = []
+    for budget, width, gap in options:
+        rows = []
+        for number, topic in enumerate(topics, 1):
+            capacity = budget if number == len(topics) else table_capacity
+            for part in split_detail_topic(topic, capacity):
+                rows.append((number, part))
+        if len(rows) == len(topics):
+            planned_topics = topics
+        else:
+            planned_topics = [{**topic, '_detail_number': number} for number, topic in rows]
+        pages = detail_pages(planned_topics, capacity=table_capacity, final_capacity=budget)
+        plans.append((pages, width, gap))
+    pages, width, gap = min(plans, key=lambda plan: (
+        len(plan[0]), sum(map(len, plan[0])), plan[2] != SOURCE_TABLE_GAP
+    ))
 
     top = source_top(pages[-1], gap)
     bottom = SOURCE_BOTTOM - SOURCE_ROW_STEP if overflow else SOURCE_BOTTOM
@@ -226,8 +230,8 @@ def detail_source_pages(topics, sources):
 
 def render_detail(root, topics, legend, sources, last, product_topics, number_offset=0, source_layout=()):
     from .template_render import A, P, R, N, shapes, position, content, replace_text, product_title, source_count_label, recurrence_code, ICON_DESCRIPTIONS, remove_bottom_border, set_overview_cell
-    from .agents import valid_signal, display_signal_count
-    from .product_metrics import product_metrics, format_metric, parse_metric
+    from .agents import valid_signal
+    from .product_metrics import product_metrics, format_metric, parse_metric, product_signal_values
 
     tree=shapes(root); first=product_topics[0]
     show_sources = bool(source_layout)
@@ -248,9 +252,11 @@ def render_detail(root, topics, legend, sources, last, product_topics, number_of
     source_template=None;number_template=None
     values=[t.get('mau') for t in product_topics if valid_signal(t.get('mau'))]
     mau=values[0] if values and len(values)==len(product_topics) and len(set(values))==1 else None
-    counts=[t.get('count') for t in product_topics]
     metrics=product_metrics(product_topics)
-    signal_total=sum(int(x) for x in counts) if counts and all(valid_signal(x) for x in counts) else None
+    visible_metrics = {name for name in ('opinion_score', 'csat') if metrics[name]['observed_values']}
+    csat_shift = round(.303 * EMU_PER_INCH) if visible_metrics == {'csat'} else 0
+    totals = product_signal_values(product_topics)
+    signal_total = next(iter(totals)) if len(totals) == 1 else None
     for child in list(tree):
         x,y=position(child); tag=child.tag
         if tag==f'{{{P}}}pic' and x is not None and x < 914400 and 1.25*914400 < y < 1.65*914400 and topics:
@@ -262,7 +268,7 @@ def render_detail(root, topics, legend, sources, last, product_topics, number_of
             off=child.find('.//a:xfrm/a:off',N)
             if off is not None: off.set('y',str(round((footer_top-.29)*914400)))
         if tag==f'{{{P}}}grpSp':
-            if content(child).strip()!='+' or not last: tree.remove(child)
+            if content(child).strip()!='+' or not last or not visible_metrics: tree.remove(child)
             continue
         if tag==f'{{{P}}}cxnSp':
             if not show_sources and x is not None and x<914400 and y>6*914400: tree.remove(child)
@@ -278,19 +284,21 @@ def render_detail(root, topics, legend, sources, last, product_topics, number_of
         geometry = child.find('p:spPr/a:prstGeom', N)
         is_triangle = geometry is not None and geometry.get('prst') == 'triangle'
         if not is_triangle and child.find('p:txBody', N) is not None and x is not None and 6.55 < y/914400 < 7.13 and 11.45 < x/914400 < 13:
-            if last:
+            opinion = y/914400 < 6.80
+            if last and ('opinion_score' if opinion else 'csat') in visible_metrics:
                 signed = x/914400 >= 12.30
-                opinion = y/914400 < 6.80
                 field = ('opinion_delta' if signed else 'opinion_score') if opinion else ('csat_delta' if signed else 'csat')
                 value = format_metric(metrics[field], signed=signed)
                 replace_text(child, value)
                 tr = child.find('.//a:xfrm', N)
                 tr.find('a:off', N).set('x', str(round((12.31 if signed else 11.24)*914400)))
+                if not opinion:
+                    tr.find('a:off', N).set('y', str(y - csat_shift))
                 tr.find('a:ext', N).set('cx', str(round((.62 if signed else .83)*914400)))
                 if signed:
                     values = [parse_metric(n) for n in metrics[field]['observed_values']]
                     if values and (all(n > 0 for n in values) or all(n < 0 for n in values)):
-                        markers.append((y, values[0] > 0))
+                        markers.append((y if opinion else y - csat_shift, values[0] > 0))
                 body = child.find('p:txBody/a:bodyPr', N)
                 if body is not None:
                     body.set('wrap', 'none')
@@ -312,7 +320,14 @@ def render_detail(root, topics, legend, sources, last, product_topics, number_of
                     off.set('x',frame_off.get('x'));off.set('y',frame_off.get('y'))
                     ext.set('cx',frame_ext.get('cx'));ext.set('cy',str(table_height))
             elif x is not None and x>8*914400 and y>3*914400:
-                if not (last and abs(x-10.65*914400)<50000 and abs(y-4.92*914400)<50000):
+                if last and visible_metrics and abs(x-10.65*914400)<50000 and abs(y-4.92*914400)<50000:
+                    if len(visible_metrics) == 1:
+                        tr = child.find('p:spPr/a:xfrm', N)
+                        ext = tr.find('a:ext', N)
+                        shrink = round(.303 * EMU_PER_INCH)
+                        ext.set('cx', str(int(ext.get('cx')) - shrink))
+                        tr.find('a:off', N).attrib.update(x=str(x + shrink // 2), y=str(y - shrink // 2))
+                else:
                     tree.remove(child)
         elif txt=='Рабочее место SberOS':
             title = textwrap.shorten(str(first['product']), width=145, placeholder='…')
@@ -332,11 +347,12 @@ def render_detail(root, topics, legend, sources, last, product_topics, number_of
                 if fit.tag.endswith(('}spAutoFit', '}noAutofit', '}normAutofit')):
                     body.remove(fit)
             ET.SubElement(body, f'{{{A}}}normAutofit')
-        elif 'Источников' in txt:
+        elif 'источников' in txt.casefold():
             replace_text(child, source_count_label(len(sources)))
-        elif 'MAU' in txt: replace_text(child,f'{int(mau)} MAU' if mau is not None else 'MAU: —')
-        elif 'Сигнал' in txt:
-            replace_text(child,f"{display_signal_count(signal_total, '?')} Сигналов")
+        elif 'MAU' in txt: replace_text(child, f'{int(mau):,} MAU'.replace(',', ' ') if mau is not None else 'MAU: —')
+        elif 'сигнал' in txt.casefold():
+            total_text = f'{int(signal_total):,}'.replace(',', ' ') if signal_total is not None else '—'
+            replace_text(child, f'{total_text} сигналов')
 
         elif txt=='SberUser':
             owner = str(first.get('owner') or '')
@@ -364,8 +380,15 @@ def render_detail(root, topics, legend, sources, last, product_topics, number_of
                 fill=ET.Element(f'{{{A}}}solidFill');ET.SubElement(fill,f'{{{A}}}srgbClr',{'val':'334A68'})
                 props.insert(index,fill)
         elif txt in ('Дополнительно:', 'ПроМнение', 'CSAT'):
-            if not last: tree.remove(child)
-            elif txt == 'Дополнительно:': metrics_heading_y = y
+            if txt == 'Дополнительно:':
+                if last and visible_metrics:
+                    metrics_heading_y = y
+                else:
+                    tree.remove(child)
+            elif not last or ('opinion_score' if txt == 'ПроМнение' else 'csat') not in visible_metrics:
+                tree.remove(child)
+            elif txt == 'CSAT' and csat_shift:
+                child.find('p:spPr/a:xfrm/a:off', N).set('y', str(y - csat_shift))
         else: tree.remove(child)
 
     # Move the metric card, labels and values by the same amount.
@@ -373,7 +396,7 @@ def render_detail(root, topics, legend, sources, last, product_topics, number_of
     if footer_shift:
         for shape in tree:
             x, y = position(shape)
-            if x is None or x < 8.90*914400 or y < 4.85*914400:
+            if x is None or x < 8.90*914400 or y < 4.70*914400:
                 continue
             transform = shape.find('p:spPr/a:xfrm/a:off', N)
             if transform is None:
@@ -498,6 +521,8 @@ def render_detail(root, topics, legend, sources, last, product_topics, number_of
             if latin is None: latin=ET.SubElement(rp,f'{{{A}}}latin')
             latin.set('typeface','SB Sans Display Semibold')
         status=topic.get('status_record',{})
+        if status.get('promnenie'):
+            cells[1].find('a:tcPr', N).set('marL', '220000')
         set_overview_cell(cells[4], detail_status_lines(topic), 8, 150000)
         cells[4].find('a:tcPr', N).attrib.update(marL='310000', marR='63500')
         body=cells[1].find('a:txBody',N)
@@ -513,7 +538,7 @@ def render_detail(root, topics, legend, sources, last, product_topics, number_of
         table.append(row)
         row_y=1100369+int(header.get('h'))+sum(heights[:index])+height/2
         if number_template is not None:
-            number=copy.deepcopy(number_template);unique_id(number);replace_text(number,str(number_offset+index+1))
+            number=copy.deepcopy(number_template);unique_id(number);replace_text(number,str(topic.get('_detail_number', number_offset+index+1)))
             xfrm=number.find('.//a:xfrm',N);off=xfrm.find('a:off',N);ext=xfrm.find('a:ext',N)
             off.set('y',str(int(row_y-int(ext.get('cy'))/2)));tree.append(number)
         base=348231+569958+7160404;col=1259368
@@ -521,5 +546,5 @@ def render_detail(root, topics, legend, sources, last, product_topics, number_of
         controls=list(status.get('controls',[]))+(['after_close'] if status.get('after_close') else [])
         for i,name in enumerate(controls): icon(name,base+col+col*(i+1)/(len(controls)+1),row_y,.65 if len(controls)>3 else 1)
         icon(status.get('mitigation'),base+2*col+140000,row_y)
-        if status.get('promnenie'): icon('promnenie',348231+569958/2,row_y)
+        if status.get('promnenie'): icon('promnenie',348231+569958+100000,row_y,.72)
     return root

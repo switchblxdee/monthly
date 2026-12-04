@@ -6,7 +6,7 @@ import subprocess
 import tempfile
 import textwrap
 from .agents import display_signal_count
-from .detail_widgets import detail_pages
+from .detail_widgets import detail_pages, split_detail_topic
 from .template_render import product_key
 from .source_inventory import product_source_rows
 
@@ -50,8 +50,6 @@ def build_pages(state):
     for part in chunks(wrap_paragraphs(summary),20): pages.append(page('Summary',part,'Показатели рассчитаны по предоставленному листу'))
     groups=defaultdict(list)
     for t in topics: groups[str(t.get('owner') or 'Владелец не указан')].append(t)
-    product_owners=defaultdict(set)
-    for t in topics: product_owners[product_key(t['product'])].add(product_key(t.get('owner')))
     for owner,items in groups.items():
         pages.append(page(owner,['Темы, требующие внимания']))
         lines=[]
@@ -62,8 +60,9 @@ def build_pages(state):
         products={}
         for t in items: products.setdefault(product_key(t['product']),[]).append(t)
         for product_topics in products.values():
-            detail=detail_pages([t for t in product_topics if t['zone']=='высокое внимание'])
-            refs=product_source_rows(product_topics,state.get('signals',[]),len(product_owners[product_key(product_topics[0]['product'])])==1)
+            high = [t for t in product_topics if t['zone'] == 'высокое внимание']
+            detail=detail_pages([row for topic in high for row in split_detail_topic(topic, 3_100_000)])
+            refs=product_source_rows(high, [])
             sources=list(dict.fromkeys(str(r['source']) for r in refs if r.get('source')))
             for idx,part in enumerate(detail):
                 lines=[]
@@ -75,10 +74,11 @@ def build_pages(state):
                 if idx == len(detail)-1:
                     metrics = product_metrics(product_topics)
                     for label, score, delta in (('CSAT', 'csat', 'csat_delta'), ('ПроМнение', 'opinion_score', 'opinion_delta')):
-                        if metrics[score]['observed_values'] or metrics[delta]['observed_values']:
+                        if metrics[score]['observed_values']:
                             lines.append(f'{label} {format_metric(metrics[score])}  ·  Δ {format_metric(metrics[delta], signed=True)}')
                     lines.append('Источники: '+(', '.join(sources) or 'не указаны'))
-                pages.append(page(str(part[0]['product']),wrap_paragraphs(lines),owner))
+                for block in chunks(wrap_paragraphs(lines), 20):
+                    pages.append(page(str(part[0]['product']), block, owner))
     return pages
 
 class PresentationAgent:

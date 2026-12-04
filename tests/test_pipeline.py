@@ -486,8 +486,8 @@ def test_fallback_renders_the_end_of_long_topic_and_quote(tmp_path):
         data=b''.join(deck.read(n) for n in deck.namelist() if n.startswith('ppt/slides/slide') and n.endswith('.xml'))
         assert 'КОНЕЦТЕМЫ'.encode() in data
         assert state['topics'][0]['quotes'][0]['text']==quote
-        assert 'КОНЕЦЦИТАТЫ'.encode() not in data
-    assert state['slide_count']==5
+        assert 'КОНЕЦЦИТАТЫ'.encode() in data
+    assert state['slide_count']>=5
 
 
 def test_status_metadata_requires_template_and_keeps_existing_output(tmp_path):

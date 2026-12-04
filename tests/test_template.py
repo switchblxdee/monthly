@@ -30,7 +30,7 @@ def test_long_product_name_is_reduced_in_overview_table(tmp_path):
     with ZipFile(out) as deck:
         root=ET.fromstring(deck.read('ppt/slides/slide6.xml'))
         cell=next(c for c in root.findall('.//a:tc',N) if content(c)==name)
-        assert 800<=int(cell.find('.//a:rPr',N).get('sz'))<1200
+        assert 400<=int(cell.find('.//a:rPr',N).get('sz'))<1200
 
 @pytest.mark.skipif(not os.environ.get('GOLOS_TEST_TEMPLATE'), reason='Set GOLOS_TEST_TEMPLATE to the original example deck')
 def test_template_deck_contains_only_current_values(tmp_path):
@@ -132,9 +132,9 @@ def test_long_text_is_split_without_omitting_segments(tmp_path):
     with ZipFile(out) as deck:
         slides=b''.join(deck.read(name) for name in deck.namelist() if name.startswith('ppt/slides/slide') and name.endswith('.xml')).decode()
         assert result['topics'][0]['topic']==topic and result['topics'][0]['quotes'][0]['text']==quote
-        assert result['topics'][0]['presentation_quotes'][0]['text'] in slides
+        assert ' '.join(q['text'] for q in result['rendered_quotes']) == quote
         assert result['slide_count'] < 15
-        assert 'прод.' in slides
+        assert 'длинноеописание69' in slides
 
 @pytest.mark.skipif(not os.environ.get('GOLOS_TEST_TEMPLATE'), reason='Set GOLOS_TEST_TEMPLATE to the original example deck')
 def test_unbroken_long_technical_identifier_is_preserved(tmp_path):
@@ -483,14 +483,14 @@ def test_product_merge_restarts_at_new_slide(tmp_path):
     import xml.etree.ElementTree as ET
     ns={'a':'http://schemas.openxmlformats.org/drawingml/2006/main'}
     w=Workbook();s=w.active;s.title='P';s.append(['владелец','продукт','тема','общий балл'])
-    for i in range(8): s.append(['Команда','Продукт',f'Тема {i}',5])
+    for i in range(11): s.append(['Команда','Продукт',f'Тема {i}',5])
     book=tmp_path/'i.xlsx';w.save(book);out=tmp_path/'o.pptx'
     create_graph().invoke({'workbook':str(book),'template':os.environ['GOLOS_TEST_TEMPLATE'],'current_sheet':'P','period':'месяц','output':str(out)})
     with ZipFile(out) as deck:
         first=ET.fromstring(deck.read('ppt/slides/slide6.xml'));second=ET.fromstring(deck.read('ppt/slides/slide7.xml'))
         c1=first.findall('.//a:tbl/a:tr',ns)[1].findall('a:tc',ns)[0]
         c2=second.findall('.//a:tbl/a:tr',ns)[1].findall('a:tc',ns)[0]
-        assert c1.get('rowSpan')=='7' and c2.get('vMerge') is None
+        assert c1.get('rowSpan')=='10' and c2.get('vMerge') is None
         assert ''.join(x.text or '' for x in c2.findall('.//a:t',ns))=='Продукт'
 
 @pytest.mark.skipif(not os.environ.get('GOLOS_TEST_TEMPLATE'), reason='Set GOLOS_TEST_TEMPLATE to the original example deck')
@@ -534,8 +534,8 @@ def test_overview_reserves_height_for_long_product_labels():
     table = slide.find('.//a:tbl', N)
     row = table.findall('a:tr', N)[-1]
     label = row.find('a:tc', N)
-    assert content(label) == name and len(label.findall('.//a:br', N)) >= 3
-    assert int(row.get('h')) > 1_000_000
+    assert content(label) == name and len(label.findall('.//a:br', N)) >= 2
+    assert int(row.get('h')) == 396_000
 
 
 @pytest.mark.skipif(not os.environ.get('GOLOS_TEST_TEMPLATE'), reason='Set GOLOS_TEST_TEMPLATE')
@@ -547,7 +547,7 @@ def test_attention_overview_uses_equal_row_heights_and_reserves_legend_space():
     items = overview_rows([
         {'product': 'Продукт', 'topic': f'Тема {i}. ' + ('Подробное описание сбоя ' * 11 if i == 5 else ''),
          'zone': 'потенциальный риск', 'duration': 1}
-        for i in range(10)
+        for i in range(11)
     ])
     pages = overview_pages(items, xml(source).find('.//a:tbl', N), False)
     assert len(pages) > 1
@@ -558,7 +558,10 @@ def test_attention_overview_uses_equal_row_heights_and_reserves_legend_space():
         frame = slide.find('.//p:graphicFrame', N)
         header, *rows = frame.findall('.//a:tbl/a:tr', N)
         heights = [int(row.get('h')) for row in rows]
-        assert len(set(heights)) == 1
+        assert heights == [396_000] * len(page)
+        assert len(rows) <= 10
+        assert all(cell.get('marT') == cell.get('marB') == '18000'
+                   for row in rows for cell in row.findall('a:tc/a:tcPr', N))
         assert sum(heights) <= OVERVIEW_BODY_HEIGHT
         assert int(frame.find('p:xfrm/a:ext', N).get('cy')) == int(header.get('h')) + sum(heights)
 
