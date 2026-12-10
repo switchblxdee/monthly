@@ -132,7 +132,10 @@ def test_long_text_is_split_without_omitting_segments(tmp_path):
     with ZipFile(out) as deck:
         slides=b''.join(deck.read(name) for name in deck.namelist() if name.startswith('ppt/slides/slide') and name.endswith('.xml')).decode()
         assert result['topics'][0]['topic']==topic and result['topics'][0]['quotes'][0]['text']==quote
-        assert ' '.join(q['text'] for q in result['rendered_quotes']) == quote
+        rendered, = result['rendered_quotes']
+        assert len(rendered['text']) <= 180
+        assert quote.startswith(rendered['text'].rstrip('…'))
+        assert rendered['text'] in slides
         assert result['slide_count'] < 15
         assert 'длинноеописание69' in slides
 

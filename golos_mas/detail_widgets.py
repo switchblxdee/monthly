@@ -3,6 +3,7 @@ import copy
 import math
 import textwrap
 import xml.etree.ElementTree as ET
+from .excerpts import DEFAULT_EXCERPT_LENGTH, EXCERPT_LENGTHS, presentation_excerpt
 
 
 def topic_title(topic):
@@ -13,10 +14,10 @@ def topic_title(topic):
     return (segment.rpartition(' ')[0] or segment) + '…'
 
 
-def detail_quote_excerpts(topic):
+def detail_quote_excerpts(topic, max_chars=DEFAULT_EXCERPT_LENGTH):
     quotes = topic.get('presentation_quotes', topic.get('quotes', [])[:2])
-    return [{**quote, 'text': text} for quote in quotes
-            if (text := ' '.join(str(quote.get('text') or '').split()))]
+    return [{**quote, 'text': presentation_excerpt(quote['text'], topic['topic'], max_chars)}
+            for quote in quotes[:2] if str(quote.get('text') or '').strip()]
 
 
 def topic_quotes(topic):
@@ -63,12 +64,12 @@ def topic_height(topic):
     return max(status_height, 180_000 + title_lines * 200_000 + quote_lines * 185_000)
 
 
-def detail_pages(topics, capacity=3_100_000, final_capacity=None):
+def detail_pages(topics, capacity=3_100_000, final_capacity=None, *, measure=topic_height):
     """Use the fewest pages and fill earlier tables first on ties."""
     if not topics:
         return []
     final_capacity = capacity if final_capacity is None else final_capacity
-    heights = list(map(topic_height, topics))
+    heights = list(map(measure, topics))
     size = len(topics)
     plans = {size: (0, size)}
     for start in range(size - 1, -1, -1):
@@ -164,31 +165,6 @@ def detail_footer_options(names, table_capacity):
             yield min(table_capacity, available - DETAIL_TABLE_FIXED_HEIGHT), width, gap
 
 
-def split_detail_topic(topic, capacity):
-    if topic_height(topic) <= capacity:
-        return [topic]
-    parts = []
-    for quote in detail_quote_excerpts(topic):
-        remaining = quote['text']
-        while remaining:
-            lo, hi = 1, len(remaining)
-            while lo <= hi:
-                end = (lo + hi) // 2
-                candidate = {**topic, 'presentation_quotes': [{**quote, 'text': remaining[:end]}]}
-                if topic_height(candidate) <= capacity:
-                    lo = end + 1
-                else:
-                    hi = end - 1
-            if hi < 1:
-                raise ValueError('Недостаточно места для продолжения комментария')
-            cut = hi if hi == len(remaining) else remaining.rfind(' ', 0, hi + 1)
-            if cut <= 0:
-                cut = hi
-            parts.append({**topic, 'presentation_quotes': [{**quote, 'text': remaining[:cut]}]})
-            remaining = remaining[cut:].lstrip()
-    return parts
-
-
 def detail_source_pages(topics, sources):
     if not topics:
         return []
@@ -198,26 +174,23 @@ def detail_source_pages(topics, sources):
     minimum_final = topic_height({**topics[-1], 'presentation_quotes': []})
     options = [(budget, width, gap) for budget, width, gap in detail_footer_options(names, table_capacity)
                if budget >= minimum_final]
-    overflow = not options
-    if overflow:
-        options = [(3_300_000, 4.01, SOURCE_TABLE_GAP)]
-
     plans = []
-    for budget, width, gap in options:
-        rows = []
-        for number, topic in enumerate(topics, 1):
-            capacity = budget if number == len(topics) else table_capacity
-            for part in split_detail_topic(topic, capacity):
-                rows.append((number, part))
-        if len(rows) == len(topics):
-            planned_topics = topics
-        else:
-            planned_topics = [{**topic, '_detail_number': number} for number, topic in rows]
-        pages = detail_pages(planned_topics, capacity=table_capacity, final_capacity=budget)
-        plans.append((pages, width, gap))
-    pages, width, gap = min(plans, key=lambda plan: (
-        len(plan[0]), sum(map(len, plan[0])), plan[2] != SOURCE_TABLE_GAP
-    ))
+    for candidate_options, overflow in ((options, False), ([(3_300_000, 4.01, SOURCE_TABLE_GAP)], True)):
+        for limit in EXCERPT_LENGTHS:
+            planned_topics = []
+            for topic in topics:
+                quotes = detail_quote_excerpts(topic)
+                compact = [{**quote, 'text': presentation_excerpt(quote['text'], topic['topic'], limit)}
+                           for quote in quotes]
+                planned_topics.append({**topic, 'presentation_quotes': compact} if compact != quotes else topic)
+            for budget, width, gap in candidate_options:
+                if topic_height(planned_topics[-1]) <= budget:
+                    pages = detail_pages(planned_topics, capacity=table_capacity, final_capacity=budget)
+                    plans.append((pages, width, gap))
+        if plans:
+            break
+    # Earlier plans keep longer excerpts. Shorten further only to save a slide.
+    pages, width, gap = min(plans, key=lambda plan: len(plan[0]))
 
     top = source_top(pages[-1], gap)
     bottom = SOURCE_BOTTOM - SOURCE_ROW_STEP if overflow else SOURCE_BOTTOM

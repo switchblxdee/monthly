@@ -474,7 +474,7 @@ def test_summary_change_rounds_half_up_and_preserves_sign():
     result=NarrativeAgent(Model())({'topics':[now],'previous_topics':[old],'warnings':[]})
     assert 'изменение: −69%' in result['narrative']
 
-def test_fallback_renders_the_end_of_long_topic_and_quote(tmp_path):
+def test_fallback_keeps_full_topic_and_uses_short_traceable_quote(tmp_path):
     from zipfile import ZipFile
     w=Workbook();p=w.active;p.title='P';p.append(['владелец','продукт','тема','общий балл'])
     topic=('Длинная тема ' * 80)+'КОНЕЦТЕМЫ';quote=('Подробное обращение ' * 100)+'КОНЕЦЦИТАТЫ'
@@ -486,7 +486,17 @@ def test_fallback_renders_the_end_of_long_topic_and_quote(tmp_path):
         data=b''.join(deck.read(n) for n in deck.namelist() if n.startswith('ppt/slides/slide') and n.endswith('.xml'))
         assert 'КОНЕЦТЕМЫ'.encode() in data
         assert state['topics'][0]['quotes'][0]['text']==quote
-        assert 'КОНЕЦЦИТАТЫ'.encode() in data
+        assert 'КОНЕЦЦИТАТЫ'.encode() not in data
+        excerpt = state['topics'][0]['presentation_quotes'][0]['text']
+        assert len(excerpt) <= 180 and quote.startswith(excerpt.rstrip('…'))
+        import xml.etree.ElementTree as ET
+        rendered_text = ' '.join(
+            node.text or ''
+            for name in deck.namelist() if name.startswith('ppt/slides/slide') and name.endswith('.xml')
+            for node in ET.fromstring(deck.read(name)).iter()
+            if node.tag.endswith('}t')
+        )
+        assert excerpt in rendered_text
     assert state['slide_count']>=5
 
 

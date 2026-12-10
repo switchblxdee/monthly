@@ -103,7 +103,9 @@ def test_compact_details_preserve_sources_and_rank_high_topics_by_signals(tmp_pa
                      and (ext:=shape.find('p:spPr/a:xfrm/a:ext',pns)) is not None
                      and ext.attrib==frame_size]
         assert backgrounds
-    assert state['topics'][0]['quotes'][0]['text'].strip() == state['topics'][0]['presentation_quotes'][0]['text']
+    original = state['topics'][0]['quotes'][0]['text'].strip()
+    excerpt = state['topics'][0]['presentation_quotes'][0]['text']
+    assert len(excerpt) <= 180 and original.startswith(excerpt.rstrip('…'))
 
 
 def test_data_agent_can_page_through_all_sources_and_preserve_inventory():

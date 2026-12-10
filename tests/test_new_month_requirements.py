@@ -241,18 +241,23 @@ def test_source_list_beyond_slide_capacity_links_to_audit_without_extra_page():
     assert labels[-1] == f'Ещё {len(sources) - len(labels) + 1} — в аудите'
 
 
-def test_long_excerpts_continue_without_truncating_the_text():
-    from golos_mas.detail_widgets import detail_source_pages
+def test_long_excerpts_fit_together_and_keep_original_sources():
+    from golos_mas.detail_widgets import detail_source_pages, detail_quote_excerpts
 
     title = 'Длинная тема с подробным описанием работы и симптомов'
     text = ' '.join(f'фрагмент{i}' for i in range(500))
-    topic = {'topic': title, 'presentation_quotes': [{'text': text}]}
-    pages = detail_source_pages([topic], ['Канал команды'])
-    assert len(pages) > 1
-    rows = [row for page, _ in pages for row in page]
-    assert all(row['_detail_number'] == 1 for row in rows)
-    assert ' '.join(q['text'] for row in rows for q in row['presentation_quotes']) == text
-    assert pages[-1][1][0][0] == 'Канал команды'
+    topics = [{'topic': f'{title} {i}', 'presentation_quotes': [
+        {'text': text, 'sheet': 'SW', 'row': 2*i+2},
+        {'text': text, 'sheet': 'SW', 'row': 2*i+3},
+    ]} for i in range(3)]
+    [(rows, footer)] = detail_source_pages(topics, ['Канал команды'])
+    assert len(rows) == 3 and footer[0][0] == 'Канал команды'
+    for row in rows:
+        excerpts = detail_quote_excerpts(row)
+        assert len(excerpts) == 2
+        assert all(len(q['text']) <= 180 and text.startswith(q['text'].rstrip('…')) for q in excerpts)
+    assert [q['row'] for row in rows for q in detail_quote_excerpts(row)] == list(range(2, 8))
+    assert all(q['text'] == text for topic in topics for q in topic['presentation_quotes'])
 
 
 @pytest.mark.skipif(not os.environ.get('GOLOS_TEST_TEMPLATE'), reason='Set GOLOS_TEST_TEMPLATE')
@@ -287,7 +292,9 @@ def test_updated_excel_columns_and_detail_design(tmp_path):
                                    'output': str(deck)})
     audit = audit_payload(state, None)
     assert audit['topics'][0]['criticality'] == 'Высокий'
-    assert ' '.join(q['text'] for q in audit['rendered_quotes'] if q['source_reference']['row'] == 2) == quote
+    displayed, = [q['text'] for q in audit['rendered_quotes'] if q['source_reference']['row'] == 2]
+    assert len(displayed) <= 180 and quote.startswith(displayed.rstrip('…'))
+    assert audit['topics'][0]['quotes'][0]['text'] == quote
     assert set(audit['product_sources'][0]['product_signal_values']) == {2662}
     assert {ref['source'] for ref in audit['product_sources'][0]['high_attention_references']} == {'Чат важной темы'}
     with ZipFile(deck) as pptx:

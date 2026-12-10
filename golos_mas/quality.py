@@ -4,6 +4,7 @@ import posixpath
 from zipfile import ZipFile, BadZipFile
 import xml.etree.ElementTree as ET
 from .template_render import P, A, R, rel_path, part_from_target, forbidden_embedded_parts, product_key
+from .excerpts import DEFAULT_EXCERPT_LENGTH
 
 class QualityAgent:
     def __call__(self,state):
@@ -36,10 +37,12 @@ class QualityAgent:
                 pres=ET.fromstring(deck.read('ppt/presentation.xml'))
                 actual=len(pres.findall(f'.//{{{P}}}sldId'))
                 if actual != state['slide_count']: raise ValueError(f'Ожидалось {state["slide_count"]} слайдов, найдено {actual}')
+                quote_texts={}
                 for i in range(1,actual+1):
                     slide=f'ppt/slides/slide{i}.xml'
                     if slide not in names: raise ValueError(f'Не найден {slide}')
                     root=ET.fromstring(deck.read(slide)); rel=rel_path(slide)
+                    quote_texts[i]={node.text for node in root.iter(f'{{{A}}}t')}
                     for para in root.iter(f'{{{A}}}p'):
                         children=list(para)
                         ends=[i for i,child in enumerate(children) if child.tag==f'{{{A}}}endParaRPr']
@@ -48,6 +51,17 @@ class QualityAgent:
                     valid={x.get('Id') for x in ET.fromstring(deck.read(rel))} if rel in names else set()
                     referenced={v for el in root.iter() for k,v in el.attrib.items() if k.startswith('{'+R+'}')}
                     if referenced-valid: raise ValueError(f'{slide}: отсутствуют связи {sorted(referenced-valid)}')
+                topic_slides={}
+                for quote in state.get('rendered_quotes') or []:
+                    if len(quote['text'])>DEFAULT_EXCERPT_LENGTH:
+                        raise ValueError('В презентацию попала слишком длинная цитата')
+                    reference=quote['topic_reference']
+                    topic=(reference['sheet'],reference['row'])
+                    previous_slide=topic_slides.setdefault(topic,quote['slide'])
+                    if previous_slide!=quote['slide']:
+                        raise ValueError(f'{topic[0]}!{topic[1]}: примеры одной темы разделены между слайдами')
+                    if f'«{quote["text"]}»' not in quote_texts.get(quote['slide'],set()):
+                        raise ValueError('Цитата в аудите не совпадает с текстом на слайде')
         except (BadZipFile,KeyError,ET.ParseError) as error:
             raise ValueError(f'Невозможно проверить презентацию: {error}') from error
         owners_by_product={}

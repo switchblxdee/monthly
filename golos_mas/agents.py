@@ -13,6 +13,7 @@ from openpyxl.utils.cell import column_index_from_string, get_column_letter
 from .periods import parse_month, previous_month, discover_priority_sheet, dated_priority_months, format_period, priority_sheet_period
 from .source_inventory import compatible_owner
 from .workbook_input import readable_workbook
+from .excerpts import presentation_excerpt
 
 
 def norm(x):
@@ -528,7 +529,10 @@ class QuoteSelectionAgent:
                     selected=[]
                     for start in range(0,len(pool),self.BATCH_SIZE):
                         batch=pool[start:start+self.BATCH_SIZE]
-                        payload={'тема':t['topic'],'кандидаты':[{'номер':i+1,'источник':str(q.get('source') or '')[:200],'текст':q['text'][:800]} for i,q in enumerate(batch)]}
+                        payload={'тема':t['topic'],'кандидаты':[{
+                            'номер': i+1, 'источник': str(q.get('source') or '')[:200],
+                            'текст': presentation_excerpt(customer_quote(q['text']), t['topic'], 800),
+                        } for i,q in enumerate(batch)]}
                         if first_pass: stats['initial_candidates_attempted']+=len(batch)
                         stats['model_calls']+=1
                         reply=self.llm.invoke([
@@ -615,7 +619,7 @@ class QuoteLimitAgent:
             topic['presentation_quotes'] = []
             topic['presentation_quote_originals'] = [dict(quote) for quote,_ in displayed]
             for quote,value in displayed:
-                topic['presentation_quotes'].append({**quote, 'text': value})
+                topic['presentation_quotes'].append({**quote, 'text': presentation_excerpt(value, topic['topic'])})
             shown={(q['sheet'],q['row']) for q,_ in displayed}
             topic['presentation_omitted_quote_references'] = [
                 {'sheet': q['sheet'], 'row': q['row']} for q in chosen if (q['sheet'],q['row']) not in shown]

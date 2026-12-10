@@ -6,9 +6,10 @@ import subprocess
 import tempfile
 import textwrap
 from .agents import display_signal_count
-from .detail_widgets import detail_pages, split_detail_topic
+from .detail_widgets import detail_pages, detail_quote_excerpts, topic_title
 from .template_render import product_key
 from .source_inventory import product_source_rows
+from .excerpts import EXCERPT_LENGTHS
 
 NS='xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0" xmlns:presentation="urn:oasis:names:tc:opendocument:xmlns:presentation:1.0"'
 
@@ -42,6 +43,38 @@ def wrap_paragraphs(lines,width=88):
     return wrapped
 
 
+def detail_text_pages(topics, sources, metrics, capacity=20):
+    """Keep every topic and its short examples together in the plain layout."""
+    if not topics:
+        return []
+    footer=[]
+    for label, score, delta in (('CSAT', 'csat', 'csat_delta'), ('ПроМнение', 'opinion_score', 'opinion_delta')):
+        if metrics[score]['observed_values']:
+            footer.extend(wrap_paragraphs([f'{label} {format_metric(metrics[score])}  ·  Δ {format_metric(metrics[delta], signed=True)}']))
+    source_lines=wrap_paragraphs(['Источники: '+(', '.join(sources) or 'не указаны')])
+    if len(source_lines)>4:
+        source_lines=source_lines[:3]+['Полный список источников — в аудите.']
+        source_lines[-2]=source_lines[-2].rstrip()+'…'
+    footer.extend(source_lines)
+    plans=[]
+    for limit in EXCERPT_LENGTHS:
+        blocks=[]
+        for topic in topics:
+            lines=[f'Тема: {topic_title(topic)}',
+                   f"Приоритет: {topic['zone']}; сигналов: {display_signal_count(topic.get('count'))}"]
+            lines.extend('«'+quote['text']+'»' for quote in detail_quote_excerpts(topic, limit))
+            blocks.append(wrap_paragraphs(lines))
+        if max(map(len,blocks))>capacity or len(blocks[-1])+len(footer)>capacity:
+            continue
+        pages=detail_pages(blocks,capacity,capacity-len(footer),measure=len)
+        pages=[[line for block in page_blocks for line in block] for page_blocks in pages]
+        pages[-1].extend(footer)
+        plans.append(pages)
+    if not plans:
+        raise ValueError('Недостаточно места для темы с примерами и источниками')
+    return min(plans,key=len)
+
+
 def build_pages(state):
     pages=[page('Голос IT',[state['period'],'Автоматически подготовленный выпуск — требуется проверка'],'Мониторинг обратной связи')]
     topics=state['topics'];total=len(topics)
@@ -61,24 +94,10 @@ def build_pages(state):
         for t in items: products.setdefault(product_key(t['product']),[]).append(t)
         for product_topics in products.values():
             high = [t for t in product_topics if t['zone'] == 'высокое внимание']
-            detail=detail_pages([row for topic in high for row in split_detail_topic(topic, 3_100_000)])
             refs=product_source_rows(high, [])
             sources=list(dict.fromkeys(str(r['source']) for r in refs if r.get('source')))
-            for idx,part in enumerate(detail):
-                lines=[]
-                for t in part:
-                    topic=str(t['topic']);short=topic if len(topic)<=200 else topic[:199]+'…'
-                    lines.extend([f'Тема: {short}',f"Приоритет: {t['zone']}; сигналов: {display_signal_count(t.get('count'))}"])
-                    quotes=t.get('presentation_quotes', t.get('quotes',[])[:2])
-                    lines.extend('«'+q['text']+'»' for q in quotes if q.get('text'))
-                if idx == len(detail)-1:
-                    metrics = product_metrics(product_topics)
-                    for label, score, delta in (('CSAT', 'csat', 'csat_delta'), ('ПроМнение', 'opinion_score', 'opinion_delta')):
-                        if metrics[score]['observed_values']:
-                            lines.append(f'{label} {format_metric(metrics[score])}  ·  Δ {format_metric(metrics[delta], signed=True)}')
-                    lines.append('Источники: '+(', '.join(sources) or 'не указаны'))
-                for block in chunks(wrap_paragraphs(lines), 20):
-                    pages.append(page(str(part[0]['product']), block, owner))
+            for lines in detail_text_pages(high, sources, product_metrics(product_topics)):
+                pages.append(page(str(product_topics[0]['product']), lines, owner))
     return pages
 
 class PresentationAgent:
