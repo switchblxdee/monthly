@@ -129,7 +129,7 @@ def publish_report(staged_deck, staged_audit, output_path, audit_path):
 
 
 def audit_payload(result, schema_json):
-    from .product_metrics import product_metrics, product_signal_values
+    from .product_metrics import product_metrics, product_signal_values, product_signal_summary
     from .template_render import product_key, recurrence_code
     from .source_inventory import product_source_rows
 
@@ -167,7 +167,13 @@ def audit_payload(result, schema_json):
             'references': product_source_rows(topics, result.get('signals', []), len(owners_by_product[product]) == 1),
             'high_attention_references': product_source_rows(high, []),
             'product_signal_values': product_signal_values(topics),
+            'signal_count':product_signal_summary(topics,result.get('signals',[]),len(owners_by_product[product])==1),
         })
+        summary=product_sources[-1]['signal_count']
+        field='product_signal_count' if summary['basis']=='priority_column' else 'signal'
+        for ref in summary['references']+summary['invalid_references']:
+            letter=source_columns.get(ref['sheet'],{}).get(field)
+            if letter: ref['cell']=f"{letter}{ref['row']}"
     return {'presentation_sha256':digest,'warnings':result['warnings'],'agent_decisions':result.get('agent_decisions',[]),'source_inventory':result.get('source_inventory'),'source_columns':source_columns,'product_metrics':metrics_audit,'product_sources':product_sources,'topics':audit_topics,'rendered_quotes':result.get('rendered_quotes'),'slide_count':result['slide_count'],'promise_report':result.get('promise_report'),'coverage':result.get('coverage'),'date_filter':result.get('date_filter'),'skipped_rows':result.get('skipped_rows',[]),'narrative':result.get('narrative',''),'narrative_sources':result.get('narrative_sources',[]),'monthly_summary':result.get('monthly_summary'),'source_sheets':{'current':result.get('current_sheet'),'previous':result.get('previous_sheet'),'detail':result.get('detail_sheets'),'schema':schema_json}}
 
 

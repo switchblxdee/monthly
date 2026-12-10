@@ -3,7 +3,7 @@ import copy
 import math
 import textwrap
 import xml.etree.ElementTree as ET
-from .excerpts import DEFAULT_EXCERPT_LENGTH, EXCERPT_LENGTHS, presentation_excerpt
+from .excerpts import DEFAULT_EXCERPT_LENGTH, EXCERPT_LENGTHS, presentation_phrase, display_phrase, phrase_key
 
 
 def topic_title(topic):
@@ -14,10 +14,33 @@ def topic_title(topic):
     return (segment.rpartition(' ')[0] or segment) + '…'
 
 
-def detail_quote_excerpts(topic, max_chars=DEFAULT_EXCERPT_LENGTH):
+def detail_quote_excerpts(topic, max_chars=None, excluded=()):
     quotes = topic.get('presentation_quotes', topic.get('quotes', [])[:2])
-    return [{**quote, 'text': presentation_excerpt(quote['text'], topic['topic'], max_chars)}
-            for quote in quotes[:2] if str(quote.get('text') or '').strip()]
+    result=[];seen=set();budget=DEFAULT_EXCERPT_LENGTH if max_chars is None else max_chars
+    for quote in quotes:
+        if not str(quote.get('text') or '').strip(): continue
+        ready='source_phrase_span' in quote
+        if ready and (max_chars is None or len(quote['text'])<=budget):
+            value=dict(quote)
+        else:
+            unavailable=seen|(set(excluded)-{phrase_key(quote['text'])})
+            phrase=presentation_phrase(quote.get('source_message_text',quote['text']),topic['topic'],budget,unavailable)
+            if phrase is None and not ready:
+                phrase=display_phrase(quote['text'],topic['topic'],unavailable)
+            if phrase:
+                value={**quote,**phrase}
+                if ready:
+                    for field in ('source_message_index','source_participant'):
+                        value[field]=quote.get(field)
+            elif ready:
+                value=dict(quote)  # Keep a complete selected phrase rather than clipping it.
+            else:
+                continue
+        key=phrase_key(value['text'])
+        if key in seen: continue
+        seen.add(key);result.append(value)
+        if len(result)==2: break
+    return result
 
 
 def topic_quotes(topic):
@@ -175,14 +198,16 @@ def detail_source_pages(topics, sources):
     options = [(budget, width, gap) for budget, width, gap in detail_footer_options(names, table_capacity)
                if budget >= minimum_final]
     plans = []
+    reserved={phrase_key(q['text']) for topic in topics for q in detail_quote_excerpts(topic)}
     for candidate_options, overflow in ((options, False), ([(3_300_000, 4.01, SOURCE_TABLE_GAP)], True)):
         for limit in EXCERPT_LENGTHS:
-            planned_topics = []
+            planned_topics = [];used=set()
             for topic in topics:
                 quotes = detail_quote_excerpts(topic)
-                compact = [{**quote, 'text': presentation_excerpt(quote['text'], topic['topic'], limit)}
-                           for quote in quotes]
-                planned_topics.append({**topic, 'presentation_quotes': compact} if compact != quotes else topic)
+                compact = detail_quote_excerpts({**topic,'presentation_quotes':quotes},limit,reserved|used)
+                used.update(phrase_key(q['text']) for q in compact)
+                original=topic.get('presentation_quotes',topic.get('quotes',[])[:2])
+                planned_topics.append({**topic, 'presentation_quotes': compact} if compact != original else topic)
             for budget, width, gap in candidate_options:
                 if topic_height(planned_topics[-1]) <= budget:
                     pages = detail_pages(planned_topics, capacity=table_capacity, final_capacity=budget)
@@ -201,10 +226,10 @@ def detail_source_pages(topics, sources):
     return [(page, []) for page in pages[:-1]] + [(pages[-1], layout)]
 
 
-def render_detail(root, topics, legend, sources, last, product_topics, number_offset=0, source_layout=()):
-    from .template_render import A, P, R, N, shapes, position, content, replace_text, product_title, source_count_label, recurrence_code, ICON_DESCRIPTIONS, remove_bottom_border, set_overview_cell
+def render_detail(root, topics, legend, sources, last, product_topics, number_offset=0, source_layout=(), signal_summary=None):
+    from .template_render import A, P, R, N, shapes, position, content, replace_text, product_title, source_count_label, recurrence_code, ICON_DESCRIPTIONS, remove_bottom_border, set_overview_cell, timing_icons
     from .agents import valid_signal
-    from .product_metrics import product_metrics, format_metric, parse_metric, product_signal_values
+    from .product_metrics import product_metrics, format_metric, parse_metric, product_signal_summary
 
     tree=shapes(root); first=product_topics[0]
     show_sources = bool(source_layout)
@@ -228,8 +253,8 @@ def render_detail(root, topics, legend, sources, last, product_topics, number_of
     metrics=product_metrics(product_topics)
     visible_metrics = {name for name in ('opinion_score', 'csat') if metrics[name]['observed_values']}
     csat_shift = round(.303 * EMU_PER_INCH) if visible_metrics == {'csat'} else 0
-    totals = product_signal_values(product_topics)
-    signal_total = next(iter(totals)) if len(totals) == 1 else None
+    signal_summary=signal_summary or product_signal_summary(product_topics)
+    signal_total=signal_summary['value']
     for child in list(tree):
         x,y=position(child); tag=child.tag
         if tag==f'{{{P}}}pic' and x is not None and x < 914400 and 1.25*914400 < y < 1.65*914400 and topics:
@@ -326,6 +351,9 @@ def render_detail(root, topics, legend, sources, last, product_topics, number_of
         elif 'сигнал' in txt.casefold():
             total_text = f'{int(signal_total):,}'.replace(',', ' ') if signal_total is not None else '—'
             replace_text(child, f'{total_text} сигналов')
+            metadata=child.find('p:nvSpPr/p:cNvPr',N)
+            if metadata is not None:
+                metadata.set('descr','Сигналы по строкам детализации выбранного периода' if signal_summary['basis']=='detail_rows' else 'Сигналы из колонки «Количество сигналов по продукту»' if signal_summary['basis']=='priority_column' else 'Нет достоверного итога сигналов. Смотрите product_sources.signal_count в аудите.')
 
         elif txt=='SberUser':
             owner = str(first.get('owner') or '')
@@ -497,7 +525,8 @@ def render_detail(root, topics, legend, sources, last, product_topics, number_of
         if status.get('promnenie'):
             cells[1].find('a:tcPr', N).set('marL', '220000')
         set_overview_cell(cells[4], detail_status_lines(topic), 8, 150000)
-        cells[4].find('a:tcPr', N).attrib.update(marL='310000', marR='63500')
+        inset=63500+240000*len(timing_icons(status)) if detail_status_lines(topic) else 63500
+        cells[4].find('a:tcPr', N).attrib.update(marL=str(inset), marR='63500')
         body=cells[1].find('a:txBody',N)
         for text in topic_quotes(topic):
             para=copy.deepcopy(body.find('a:p',N));holder=ET.Element(f'{{{A}}}tc');tmp=ET.SubElement(holder,f'{{{A}}}txBody');tmp.append(para)
@@ -516,8 +545,11 @@ def render_detail(root, topics, legend, sources, last, product_topics, number_of
             off.set('y',str(int(row_y-int(ext.get('cy'))/2)));tree.append(number)
         base=348231+569958+7160404;col=1259368
         icon(recurrence_code(topic),base+col/2,row_y)
-        controls=list(status.get('controls',[]))+(['after_close'] if status.get('after_close') else [])
+        controls=list(status.get('controls',[]))
         for i,name in enumerate(controls): icon(name,base+col+col*(i+1)/(len(controls)+1),row_y,.65 if len(controls)>3 else 1)
-        icon(status.get('mitigation'),base+2*col+140000,row_y)
+        indicators=timing_icons(status)
+        for i,name in enumerate(indicators):
+            center=base+2*col+63500+120000+240000*i if detail_status_lines(topic) else base+2*col+col*(i+1)/(len(indicators)+1)
+            icon(name,center,row_y)
         if status.get('promnenie'): icon('promnenie',348231+569958+100000,row_y,.72)
     return root

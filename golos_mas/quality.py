@@ -4,7 +4,7 @@ import posixpath
 from zipfile import ZipFile, BadZipFile
 import xml.etree.ElementTree as ET
 from .template_render import P, A, R, rel_path, part_from_target, forbidden_embedded_parts, product_key
-from .excerpts import DEFAULT_EXCERPT_LENGTH
+from .excerpts import MAX_PHRASE_LENGTH, phrase_key
 
 class QualityAgent:
     def __call__(self,state):
@@ -51,15 +51,28 @@ class QualityAgent:
                     valid={x.get('Id') for x in ET.fromstring(deck.read(rel))} if rel in names else set()
                     referenced={v for el in root.iter() for k,v in el.attrib.items() if k.startswith('{'+R+'}')}
                     if referenced-valid: raise ValueError(f'{slide}: отсутствуют связи {sorted(referenced-valid)}')
-                topic_slides={}
+                topic_slides={};topic_phrases={};product_phrases={}
+                topic_products={(topic['sheet'],topic['row']):(product_key(topic.get('owner')),product_key(topic.get('product'))) for topic in state.get('topics',[])}
                 for quote in state.get('rendered_quotes') or []:
-                    if len(quote['text'])>DEFAULT_EXCERPT_LENGTH:
+                    if len(quote['text'])>MAX_PHRASE_LENGTH:
                         raise ValueError('В презентацию попала слишком длинная цитата')
                     reference=quote['topic_reference']
                     topic=(reference['sheet'],reference['row'])
                     previous_slide=topic_slides.setdefault(topic,quote['slide'])
                     if previous_slide!=quote['slide']:
                         raise ValueError(f'{topic[0]}!{topic[1]}: примеры одной темы разделены между слайдами')
+                    phrases=topic_phrases.setdefault(topic,set());key=phrase_key(quote['text'])
+                    if key in phrases:
+                        raise ValueError(f'{topic[0]}!{topic[1]}: повторяется текст примера')
+                    phrases.add(key)
+                    if topic in topic_products:
+                        product=topic_products[topic];used=product_phrases.setdefault(product,set())
+                        if key in used: raise ValueError('Одна и та же цитата повторяется в слайдах продукта')
+                        used.add(key)
+                    if 'source_phrase_span' in quote:
+                        left,right=quote['source_phrase_span']
+                        if quote['source_message_text'][left:right]!=quote['text']:
+                            raise ValueError('Пример не совпадает с целой фразой исходного пользователя')
                     if f'«{quote["text"]}»' not in quote_texts.get(quote['slide'],set()):
                         raise ValueError('Цитата в аудите не совпадает с текстом на слайде')
         except (BadZipFile,KeyError,ET.ParseError) as error:
@@ -73,7 +86,7 @@ class QualityAgent:
         for entry in owners_by_product.values():
             if len(entry['owners'])>1:
                 warnings.append(f"{entry['ref']}: одно название продукта встречается у нескольких владельцев; в общем количестве названий продукт учтён один раз")
-        from .product_metrics import product_metrics, product_signal_values
+        from .product_metrics import product_metrics, product_signal_values, product_signal_summary
         from .source_inventory import product_source_rows
         products={}
         for topic in state['topics']:
@@ -85,6 +98,9 @@ class QualityAgent:
                 warnings.append(f"{topics[0]['sheet']}!{topics[0]['row']}: источники дополнены по названию продукта; связи отдельных обращений с темами не предполагаются")
             if len(product_signal_values(topics)) > 1:
                 warnings.append(f"{topics[0]['sheet']}!{topics[0]['row']}: конфликт значений в столбце «Количество сигналов по продукту»")
+            signal_count=product_signal_summary(topics,state.get('signals',[]),len(owners_by_product.get(product,{}).get('owners',set()))<=1)
+            if signal_count['value'] is None and any(t.get('zone')=='высокое внимание' for t in topics):
+                warnings.append(f"{topics[0]['sheet']}!{topics[0]['row']}: достоверный итог сигналов отсутствует ({signal_count['basis']}); показан прочерк, причины указаны в product_sources.signal_count")
             for field,detail in product_metrics(topics).items():
                 if detail['conflict'] or detail['invalid_references']:
                     warnings.append(f"{topics[0]['sheet']}!{topics[0]['row']}: {field}: есть некорректные или различающиеся значения по продукту. Сверьте наблюдаемые значения в product_metrics аудита")

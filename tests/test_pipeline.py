@@ -477,7 +477,7 @@ def test_summary_change_rounds_half_up_and_preserves_sign():
 def test_fallback_keeps_full_topic_and_uses_short_traceable_quote(tmp_path):
     from zipfile import ZipFile
     w=Workbook();p=w.active;p.title='P';p.append(['владелец','продукт','тема','общий балл'])
-    topic=('Длинная тема ' * 80)+'КОНЕЦТЕМЫ';quote=('Подробное обращение ' * 100)+'КОНЕЦЦИТАТЫ'
+    topic=('Длинная тема ' * 80)+'КОНЕЦТЕМЫ';quote='Не запускается приложение после обновления. '+('Подробное обращение ' * 100)+'КОНЕЦЦИТАТЫ'
     p.append(['Команда','Продукт',topic,9]);d=w.create_sheet('SW')
     d.append(['источник','продукт','тема','Маскированный текст из источника','сигнал']);d.append(['Чат','Продукт',topic,quote,1])
     book=tmp_path/'i.xlsx';w.save(book);out=tmp_path/'o.pptx'

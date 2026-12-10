@@ -24,7 +24,7 @@ def test_compact_details_preserve_sources_and_rank_high_topics_by_signals(tmp_pa
     d.append(['дата','источник','продукт','тема','Маскированный текст из источника','лайки','сигнал'])
     for i in range(12):
         for j in range(3):
-            d.append(['01.10.2026',f'Канал {j}','ВАРМ через Termidesk',f'Проблема {i}',f'Сообщение {j} '+('длинный текст ' * 20),3-j,1])
+            d.append(['01.10.2026',f'Канал {j}','ВАРМ через Termidesk',f'Проблема {i}',f'Сообщение {j} по теме {i}: сервис не отвечает после обновления. '+('длинный текст ' * 20),3-j,1])
     d.append(['02.10.2026','UX чат','ВАРМ через Termidesk','Проблема UX','UX отзыв',0,1])
     book=tmp_path/'input.xlsx';w.save(book);out=tmp_path/'result.pptx'
     state=create_graph().invoke({'workbook':str(book),'template':os.environ['GOLOS_TEST_TEMPLATE'],

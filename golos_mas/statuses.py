@@ -31,7 +31,9 @@ def excel_status(topic, status, warnings):
     if (term := topic.get('mitigation_term')) is not None and (text := str(term).strip()):
         for field in ('mitigation', 'deadline', 'version'):
             status.pop(field, None)
-        if norm(text) in MITIGATION_LABELS:
+        if norm(text) in ('повтор после закрытия','повторное возникновение после закрытия'):
+            status['after_close']=True
+        elif norm(text) in MITIGATION_LABELS:
             status['mitigation'] = MITIGATION_LABELS[norm(text)]
         elif release := re.fullmatch(r'релиз\s+(.+)', text, flags=re.IGNORECASE | re.DOTALL):
             status['mitigation'] = 'release'

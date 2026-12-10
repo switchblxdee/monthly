@@ -23,6 +23,45 @@ def product_signal_values(topics):
     return values
 
 
+def product_signal_summary(topics, signals=(), allow_product_lookup=True):
+    """Use the explicit total, or sum every unique, valid detail row for the product."""
+    from .agents import valid_signal
+    from .source_inventory import product_source_rows,product_identity
+
+    values=product_signal_values(topics)
+    explicit=[];invalid=[]
+    missing={'','-','—','–','н.д.','н/д','нет данных'}
+    for topic in topics:
+        raw=topic.get('product_signal_count');reference={'sheet':topic['sheet'],'row':topic['row']}
+        if 'product_signal_count' in topic.get('uncached_formulas',[]):
+            invalid.append(reference);continue
+        if raw is None or str(raw).strip().casefold() in missing: continue
+        number=parse_metric(raw)
+        if number is None or number<0 or number!=number.to_integral_value(): invalid.append(reference)
+        else: explicit.append({**reference,'value':int(number)})
+    result={'value':None,'basis':'missing','references':explicit,'invalid_references':invalid}
+    if len(values)>1: return {**result,'basis':'conflict'}
+    if invalid: return {**result,'basis':'invalid_priority_total'}
+    if values: return {**result,'value':next(iter(values)),'basis':'priority_column'}
+
+    records={(r['sheet'],r['row']):r for topic in topics for r in topic.get('matches',[])}
+    records.update({(r['sheet'],r['row']):r for r in signals})
+    refs=product_source_rows(topics,signals,allow_product_lookup)
+    if not refs: return result
+    owner=product_identity(topics[0].get('owner'))
+    if not allow_product_lookup and any(not owner or product_identity(records[(r['sheet'],r['row'])].get('owner'))!=owner for r in refs):
+        return {**result,'basis':'ambiguous_owner'}
+    references=[];invalid=[]
+    for ref in refs:
+        row=records[(ref['sheet'],ref['row'])];value=row.get('signal')
+        reference={**ref,'value':int(value) if valid_signal(value) else None}
+        references.append(reference)
+        if not valid_signal(value): invalid.append(reference)
+    return {'value':None if invalid else sum(ref['value'] for ref in references),
+            'basis':'incomplete_detail_rows' if invalid else 'detail_rows',
+            'scope':'loaded_product_detail_rows_in_period','references':references,'invalid_references':invalid}
+
+
 def product_metrics(topics):
     result={}
     for key in FIELDS:

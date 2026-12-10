@@ -5,34 +5,32 @@ def test_excerpt_selects_problem_after_long_intro():
     problem = 'VS Code после обновления зависает при запуске.'
     original = 'Добрый день! ' + 'Вчера мы обсуждали рабочие вопросы. ' * 20 + problem + ' Спасибо за помощь.'
     excerpt = presentation_excerpt(original, 'Зависание VS Code')
-    assert excerpt == '…' + problem + '…'
-    assert excerpt.strip('…') in original
+    assert excerpt == problem
+    assert excerpt in original
 
 
 def test_excerpt_keeps_negation_and_technical_versions():
     problem = 'GigaCode 3.7.0 не запускается: ошибка RESOURCE_STATUS_ERROR.'
     original = 'Коллеги, здравствуйте! ' + problem + ' ' + 'Прикладываю дополнительные сведения. ' * 20
     excerpt = presentation_excerpt(original, 'GigaCode не запускается')
-    assert excerpt == '…' + problem + '…'
+    assert excerpt == problem
 
 
-def test_excerpt_limits_unpunctuated_messages_without_rewriting():
+def test_long_unpunctuated_messages_are_not_clipped_into_fake_quotes():
     original = ' '.join(f'слово{i}' for i in range(1000))
     for limit in (96, 120, 180):
         excerpt = presentation_excerpt(original, 'Тема', limit)
-        assert len(excerpt) <= limit and excerpt.endswith('…')
-        assert original.startswith(excerpt[:-1] + ' ')
+        assert excerpt == ''
 
 
 def test_short_comment_is_kept_as_is():
     assert presentation_excerpt('Не могу войти в приложение.', 'Ошибка входа') == 'Не могу войти в приложение.'
 
 
-def test_long_error_identifier_does_not_leave_only_product_name():
+def test_long_error_identifier_is_not_cut_mid_token():
     original = 'GigaCode ' + 'ошибка_конфигурации_длинный_идентификатор_' * 500
     excerpt = presentation_excerpt(original, 'Сбой подключения GigaCode')
-    assert 100 <= len(excerpt) <= 180 and excerpt.endswith('…')
-    assert original.startswith(excerpt[:-1]) and 'ошибка_конфигурации' in excerpt
+    assert excerpt == ''
 
 
 def test_model_sees_relevant_passage_and_full_selected_message_is_retained():

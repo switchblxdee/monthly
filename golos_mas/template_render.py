@@ -16,6 +16,7 @@ N={'p':P,'a':A,'r':R,'pr':PR}
 PROMISES_SECTION=object()
 OVERVIEW_BODY_HEIGHT = 4_059_000
 ATTENTION_ROW_HEIGHT = 396_000
+ATTENTION_THREE_LINE_HEIGHT = 504_000
 ATTENTION_CELL_MARGIN = 18_000
 ATTENTION_MAX_ROWS = 10
 for k,v in [('p',P),('a',A),('r',R)]: ET.register_namespace(k,v)
@@ -171,6 +172,7 @@ ZONE_COLORS={'высокое внимание':'F44552','потенциальн�
 ICON_DESCRIPTIONS={'new':'Новая тема','two':'Повторяется 2 месяца','long':'Повторяется 3 месяца или более','resumed':'Возобновилось обсуждение','aibolit':'АйболИТ+','backlog':'Бэклог команды','pain_candidate':'Кандидат на боль','promise_monitor':'Мониторинг обещаний','after_close':'Повтор после закрытия','done':'Выполнено','analysis':'На анализе','release':'Релиз','limitations':'Текущие ограничения','promnenie':'Упоминание в ПроМнении'}
 
 def replace_lines(element,header,products,swatches=None):
+    from .contents_layout import FONT_POINTS,display_name
     replace_text(element,header)
     body=element.find('p:txBody',N)
     if body is None: return
@@ -178,13 +180,19 @@ def replace_lines(element,header,products,swatches=None):
     if bodypr is not None:
         for fit in list(bodypr):
             if fit.tag in (f'{{{A}}}spAutoFit',f'{{{A}}}noAutofit',f'{{{A}}}normAutofit'): bodypr.remove(fit)
-        ET.SubElement(bodypr,f'{{{A}}}normAutofit')
+        ET.SubElement(bodypr,f'{{{A}}}noAutofit')
     p=body.find('a:p',N);first=p.find('a:r',N)
     for paragraph in body.findall('.//a:pPr', N):
         paragraph.attrib.update(marL='0', indent='0')
-    line_count=1+sum(max(1,len(textwrap.wrap(name,width=34,break_long_words=True,break_on_hyphens=False))) for name,_ in products)
-    font_size=str(max(800,min(1100,int(1100*14/max(14,line_count)))))
+    font_size=str(FONT_POINTS*100)
     for rp in body.findall('.//a:rPr',N): rp.set('sz',font_size)
+    properties=p.find('a:pPr',N)
+    if properties is None:
+        properties=ET.Element(f'{{{A}}}pPr');p.insert(0,properties)
+    for node in list(properties):
+        if node.tag.endswith(('}lnSpc','}spcBef','}spcAft')): properties.remove(node)
+    spacing=ET.Element(f'{{{A}}}lnSpc');ET.SubElement(spacing,f'{{{A}}}spcPts',{'val':str(FONT_POINTS*120)})
+    properties.insert(0,spacing)
     end=p.find('a:endParaRPr',N)
     def add_child(element):
         if end is None: p.append(element)
@@ -205,9 +213,10 @@ def replace_lines(element,header,products,swatches=None):
             order = 1 if len(rp) and rp[0].tag == f'{{{A}}}ln' else 0
             rp.insert(order, fill)
         add_child(marker)
-        run=copy.deepcopy(first);run.find('a:t',N).text=product;add_child(run)
+        run=copy.deepcopy(first);run.find('a:t',N).text=display_name(product);add_child(run)
 
 def contents_slide(root,cards,spans,page,total,high_count):
+    from .contents_layout import place_cards,CARD_WIDTH
     tree=shapes(root)
     card_template=None;range_template=None
     swatches = {}
@@ -235,9 +244,11 @@ def contents_slide(root,cards,spans,page,total,high_count):
             if range_template is None: range_template=copy.deepcopy(child)
             tree.remove(child)
     if card_template is None or range_template is None: raise ValueError('В шаблоне не найдены плашки оглавления')
-    cols=4; rows=max(1,math.ceil(len(cards)/cols)); w=3.10; h=5.50/rows-.12
-    for i,(owner,products) in enumerate(cards):
-        x=.35+(i%cols)*3.22;y=.98+(i//cols)*(h+.12)
+    placements=place_cards(cards)
+    if len(placements)!=len(cards): raise ValueError('Плашки оглавления не помещаются на слайде')
+    numbers={owner:i+1 for i,owner in enumerate(spans)}
+    for i,x,y,h in placements:
+        owner,products=cards[i];w=CARD_WIDTH
         card=copy.deepcopy(card_template);label=copy.deepcopy(range_template)
         next_id=1+max((int(e.get('id','0')) for e in root.findall('.//p:cNvPr',N)),default=0)
         for offset,element in enumerate((card,label)):
@@ -246,12 +257,12 @@ def contents_slide(root,cards,spans,page,total,high_count):
             tr=element.find('p:spPr/a:xfrm',N);off=tr.find('a:off',N);ext=tr.find('a:ext',N)
             off.set('x',str(round(x*914400)));off.set('y',str(round(y*914400)))
             if element is card: ext.set('cx',str(round(w*914400)));ext.set('cy',str(round(h*914400)))
-        number=i+1; name='Мониторинг обещаний' if owner is PROMISES_SECTION else owner
+        number=numbers.get(owner,len(numbers)+1); name='Мониторинг обещаний' if owner is PROMISES_SECTION else owner
         replace_lines(card,f'{number:02} {name}',products,swatches);tree.append(card)
         tr=label.find('p:spPr/a:xfrm',N);tr.find('a:off',N).set('x',str(round((x+w-1.25)*914400)))
         tr.find('a:off',N).set('y',str(round((y+h-.39)*914400)));tr.find('a:ext',N).set('cx',str(round(1.15*914400)))
         body = card.find('p:txBody/a:bodyPr', N)
-        body.attrib.update(bIns=str(round(.48*914400)), horzOverflow='clip', vertOverflow='clip')
+        body.attrib.update(lIns='90000',rIns='90000',tIns='91440',bIns=str(round(.48*914400)),wrap='square')
         span = spans.get(owner)
         replace_text(label, f'Слайды {span[0]}–{span[1]}' if span else 'Нет данных')
         for rp in label.findall('.//a:rPr',N): rp.set('sz','800')
@@ -304,10 +315,11 @@ def overview_column_widths(table, ux):
 
 
 def overview_row_layout(item, widths, show_product, ux):
+    from .detail_widgets import paragraph_lines
     product = ' '.join(str(item['product']).split())
     if len(product) > 125:
         product = textwrap.shorten(product, width=125, placeholder='…')
-    product_size = max(8, min(12, round(650 / max(1, len(product)))))
+    product_size = 8 if len(product)>45 else max(8, min(12, round(650 / max(1, len(product)))))
     status = item.get('status_record', {})
     timing = ' '.join(status.get(key, '') for key in ('version', 'deadline')).strip()
     if ux:
@@ -318,33 +330,30 @@ def overview_row_layout(item, widths, show_product, ux):
     values.extend([('', 10), ('', 10), (timing, 8)])
 
     layout = []
-    height = 530000
+    height = ATTENTION_ROW_HEIGHT
     for column, ((value, points), width) in enumerate(zip(values, widths)):
-        # Wrap explicitly to leave a margin for font differences between editors.
         text = ' '.join(value.split())
+        left=63500;right=63500
         if not ux and column == 1 and item.get('status_record', {}).get('promnenie'):
-            width -= 200000
-        while True:
-            chars = max(1, int((width - 210000) / (12700 * points * .64)))
-            lines = value.split() if not ux and column == 2 else textwrap.wrap(text, width=chars, break_on_hyphens=False)
-            line_height = round(points * (1.35 if ux else 1.20) * 12700)
-            if ux or len(lines) * line_height <= ATTENTION_ROW_HEIGHT - 2 * ATTENTION_CELL_MARGIN or points <= 4:
-                break
-            points -= 1
-        cursor = 0
-        for index, line in enumerate(lines):
-            cursor += len(line)
-            if text[cursor:cursor + 1] == ' ':
-                lines[index] += ' '
-                cursor += 1
-        height = max(height, 190000 + len(lines) * line_height)
+            left=260000
+        if column==len(values)-1 and timing_icons(status) and text:
+            left=63500+240000*len(timing_icons(status))
+        line_height = round(points * 1.20 * 12700)
+        if not ux and column==2:
+            lines=text.split();count=len(lines)
+        else:
+            lines=[text] if text else []
+            count=paragraph_lines(text,points,max(.2,(width-left-right)/914400)) if text else 0
+        if column==1 and count>=3:
+            height=max(height,ATTENTION_THREE_LINE_HEIGHT)
+        required=2*ATTENTION_CELL_MARGIN+count*line_height
+        if required>height:
+            height=max(ATTENTION_THREE_LINE_HEIGHT,required)
         layout.append((lines, points, line_height))
-    return layout, height if ux else ATTENTION_ROW_HEIGHT
+    return layout, height
 
 
 def overview_pages(rows, table, ux):
-    if not ux:
-        return [rows[start:start+ATTENTION_MAX_ROWS] for start in range(0, len(rows), ATTENTION_MAX_ROWS)]
     widths = overview_column_widths(table, ux)
     pages = []
     current = []
@@ -352,7 +361,7 @@ def overview_pages(rows, table, ux):
     for row in rows:
         show_product = not current or row['_product_key'] != current[-1]['_product_key']
         _, height = overview_row_layout(row, widths, show_product, ux)
-        if current and used + height > OVERVIEW_BODY_HEIGHT:
+        if current and (used + height > OVERVIEW_BODY_HEIGHT or len(current)>=ATTENTION_MAX_ROWS):
             pages.append(current)
             current = []
             used = 0
@@ -386,9 +395,20 @@ def set_overview_cell(cell, lines, points, line_height):
         extra.find('a:t', N).text = value
         paragraph.insert(insert_at + 1, extra)
         insert_at += 2
-    cell.find('a:tcPr', N).attrib.update(marT='63500', marB='63500')
+    cell.find('a:tcPr', N).attrib.update(marL='63500',marR='63500',marT='18000',marB='18000',anchor='ctr')
+    body=cell.find('a:txBody/a:bodyPr',N)
+    if body is not None:
+        body.set('wrap','square')
+        for fit in list(body):
+            if fit.tag.rsplit('}',1)[-1] in ('normAutofit','spAutoFit','noAutofit'): body.remove(fit)
+        ET.SubElement(body,f'{{{A}}}noAutofit')
+
+
+def timing_icons(status):
+    return ([status['mitigation']] if status.get('mitigation') else []) + (['after_close'] if status.get('after_close') else [])
 
 def contents_cards(groups):
+    from .contents_layout import paginate_cards
     # Available space varies between blocks in the supplied table of contents.
     capacities=(6,6,4,2,2,6)
     queue=[]
@@ -403,7 +423,7 @@ def contents_cards(groups):
         products=list(byproduct.values())
         products.sort(key=lambda item:-rank.get(item[1],0))
         queue.append([owner,products])
-    return [[(owner,products) for owner,products in queue]]
+    return paginate_cards(queue)
 
 def set_two_paragraphs(shape,label,value):
     body=shape.find('p:txBody',N);paras=body.findall('a:p',N)
@@ -627,6 +647,14 @@ def table_slide(root,owner,items,page_no,page_total,ux=False):
             if not ux:
                 margin = str(ATTENTION_CELL_MARGIN)
                 cell.find('a:tcPr', N).attrib.update(marT=margin, marB=margin)
+        for props in cells[1].findall('.//a:rPr',N):
+            props.attrib.update(sz='1000',b='0')
+            for tag in ('latin','ea','cs'):
+                font=props.find(f'a:{tag}',N)
+                if font is None: font=ET.SubElement(props,f'{{{A}}}{tag}')
+                font.set('typeface','SB Sans Display Light')
+        if timing_icons(status) and content(cells[-1]).strip():
+            cells[-1].find('a:tcPr',N).set('marL',str(63500+240000*len(timing_icons(status))))
         if not ux and status.get('promnenie'):
             cells[1].find('a:tcPr', N).set('marL', '260000')
         if row_number in spans and spans[row_number]>1: cells[0].set('rowSpan',str(spans[row_number]))
@@ -650,16 +678,20 @@ def table_slide(root,owner,items,page_no,page_total,ux=False):
             if scale!=1:
                 ext.set('cx',str(int(int(ext.get('cx'))*scale)));ext.set('cy',str(int(int(ext.get('cy'))*scale)))
             off.set('x',str(int(x_center-int(ext.get('cx'))/2)))
-            off.set('y',str(809181+430379+sum(heights[:row_number])+(height-int(ext.get('cy')))//2))
+            off.set('y',str(int(frame_transform.find('a:off',N).get('y'))+int(rows[0].get('h'))+sum(heights[:row_number])+(height-int(ext.get('cy')))//2))
             tree.append(pic)
-        repeat_start=485888+1246136+5661020+1068117
-        put_icon(icon,repeat_start+1246136/2)
-        control_start=repeat_start+1246136
-        controls=list(status.get('controls',[]))+(['after_close'] if status.get('after_close') else [])
+        repeat_index=2 if ux else 3
+        repeat_start=int(frame_transform.find('a:off',N).get('x'))+sum(widths[:repeat_index])
+        put_icon(icon,repeat_start+widths[repeat_index]/2)
+        control_start=repeat_start+widths[repeat_index]
+        controls=list(status.get('controls',[]))
         for i,name in enumerate(controls):
-            put_icon(name,control_start+888360*(i+1)/(len(controls)+1), .65 if len(controls)>3 else 1)
-        mitigation=status.get('mitigation')
-        if mitigation: put_icon(mitigation,control_start+888360+130000)
+            put_icon(name,control_start+widths[repeat_index+1]*(i+1)/(len(controls)+1), .65 if len(controls)>3 else 1)
+        timing_start=control_start+widths[repeat_index+1]
+        icons=timing_icons(status);has_text=bool(content(cells[-1]).strip())
+        for i,name in enumerate(icons):
+            center=timing_start+63500+120000+240000*i if has_text else timing_start+widths[-1]*(i+1)/(len(icons)+1)
+            put_icon(name,center)
         if status.get('promnenie'): put_icon('promnenie',485888+1246136+130000)
     apply_product_borders(table, spans)
     return root
@@ -743,6 +775,7 @@ def filtered_rels(data, slide=False):
 def make_deck(template, output, state, *, rendered_quotes=None):
     from .detail_widgets import detail_quote_excerpts, detail_source_pages, render_detail
     from .source_inventory import product_source_rows
+    from .product_metrics import product_signal_summary
     with ZipFile(template) as source:
         src={i.filename:source.read(i.filename) for i in source.infolist() if not i.is_dir()}
     for needed in ('ppt/slides/slide1.xml','ppt/slides/slide2.xml','ppt/slides/slide3.xml','ppt/slides/slide4.xml','ppt/slides/slide5.xml','ppt/slides/slide6.xml','ppt/slides/slide12.xml','ppt/slides/slide47.xml'):
@@ -797,6 +830,7 @@ def make_deck(template, output, state, *, rendered_quotes=None):
             high=[t for t in product_topics if t.get('zone')=='высокое внимание']
             if not high: continue
             refs=product_source_rows(product_topics,state.get('signals',[]),len(product_owners[product_key(product_topics[0]['product'])])==1)
+            signal_summary=product_signal_summary(product_topics,state.get('signals',[]),len(product_owners[product_key(product_topics[0]['product'])])==1)
             product_sources=list(dict.fromkeys(str(r.get('source') or '').strip() for r in refs if str(r.get('source') or '').strip()))
             high_sources = list(dict.fromkeys(str(r['source']).strip() for r in product_source_rows(high, [])
                                              if str(r.get('source') or '').strip()))
@@ -811,10 +845,11 @@ def make_deck(template, output, state, *, rendered_quotes=None):
                                 'topic_reference': {'sheet': topic['sheet'], 'row': topic['row']},
                                 'source_reference': {field: quote.get(field) for field in ('sheet', 'row', 'source')},
                                 'text': quote['text'],
+                                **{key:quote[key] for key in ('source_message_index','source_participant','source_message_text','source_phrase_span','phrase_kind') if key in quote},
                             })
                 plans.append((12, lambda r, part=part, sources=product_sources, last=(i==len(product_pages)-1),
-                              product_topics=product_topics, offset=offset, layout=layout:
-                              render_detail(r, part, legend, sources, last, product_topics, offset, layout)))
+                              product_topics=product_topics, offset=offset, layout=layout,signal_summary=signal_summary:
+                              render_detail(r, part, legend, sources, last, product_topics, offset, layout,signal_summary)))
                 offset += len(part)
         spans[owner]=(group_start,len(plans))
     if report:

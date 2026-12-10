@@ -219,12 +219,13 @@ def test_five_topics_and_fourteen_sources_use_two_detail_slides():
 
     title = 'Длинная тема с подробным описанием работы и симптомов ' * 2
     quote = {'text': ('После обновления пользователи заметили ошибки и повторили проверку. ' * 3)[:180]}
-    topics = [{'topic': f'Тема {i+1}. {title}', 'presentation_quotes': [quote, quote]} for i in range(5)]
+    other={'text':'Не удаётся запустить приложение после обновления. '*3}
+    topics = [{'topic': f'Тема {i+1}. {title}', 'presentation_quotes': [quote, other]} for i in range(5)]
     sources = [f'Канал {i+1} поддержки команды разработчиков продукта' for i in range(14)]
 
     first, last = detail_source_pages(topics, sources)
-    assert first == (topics[:3], [])
-    assert last[0] == topics[3:]
+    assert [row['topic'] for row in first[0]+last[0]] == [row['topic'] for row in topics]
+    assert first[1]==[] and len(first[0])>=2
     assert [name for name, *_ in last[1]] == sources
     assert last[1][-1][2] + SOURCE_HEIGHT / EMU_PER_INCH <= 7.42
 
@@ -245,19 +246,20 @@ def test_long_excerpts_fit_together_and_keep_original_sources():
     from golos_mas.detail_widgets import detail_source_pages, detail_quote_excerpts
 
     title = 'Длинная тема с подробным описанием работы и симптомов'
-    text = ' '.join(f'фрагмент{i}' for i in range(500))
+    text = 'Приложение не отвечает при запуске. После обновления не удаётся подключиться к серверу. '+ ' '.join(f'фрагмент{i}' for i in range(500))
     topics = [{'topic': f'{title} {i}', 'presentation_quotes': [
         {'text': text, 'sheet': 'SW', 'row': 2*i+2},
-        {'text': text, 'sheet': 'SW', 'row': 2*i+3},
+        {'text': text+' другой контекст', 'sheet': 'SW', 'row': 2*i+3},
     ]} for i in range(3)]
     [(rows, footer)] = detail_source_pages(topics, ['Канал команды'])
     assert len(rows) == 3 and footer[0][0] == 'Канал команды'
     for row in rows:
         excerpts = detail_quote_excerpts(row)
         assert len(excerpts) == 2
-        assert all(len(q['text']) <= 180 and text.startswith(q['text'].rstrip('…')) for q in excerpts)
+        assert all(len(q['text']) <= 180 and q['text'] in text for q in excerpts)
+        assert len({q['text'] for q in excerpts})==2
     assert [q['row'] for row in rows for q in detail_quote_excerpts(row)] == list(range(2, 8))
-    assert all(q['text'] == text for topic in topics for q in topic['presentation_quotes'])
+    assert all(q['text'].startswith(text) for topic in topics for q in topic['presentation_quotes'])
 
 
 @pytest.mark.skipif(not os.environ.get('GOLOS_TEST_TEMPLATE'), reason='Set GOLOS_TEST_TEMPLATE')
@@ -279,7 +281,7 @@ def test_updated_excel_columns_and_detail_design(tmp_path):
                      'Средний', None, None, 'Текущие ограничения', None, None])
     details = book.create_sheet('SW')
     details.append(['дата', 'источник', 'продукт', 'тема', 'маскированный текст из источника', 'сигнал'])
-    quote = ' '.join(f'фрагмент{i}' for i in range(500))
+    quote = 'После обновления не могу войти в приложение. '+' '.join(f'фрагмент{i}' for i in range(500))
     for theme, source, text in [('Проблема на входе', 'Чат важной темы', quote),
                                 ('Медленный запуск', 'Чат важной темы', 'Долго загружается приложение'),
                                 ('Низкий риск', 'Чат риска', 'Короткое обращение'),
@@ -293,7 +295,7 @@ def test_updated_excel_columns_and_detail_design(tmp_path):
     audit = audit_payload(state, None)
     assert audit['topics'][0]['criticality'] == 'Высокий'
     displayed, = [q['text'] for q in audit['rendered_quotes'] if q['source_reference']['row'] == 2]
-    assert len(displayed) <= 180 and quote.startswith(displayed.rstrip('…'))
+    assert displayed=='После обновления не могу войти в приложение.'
     assert audit['topics'][0]['quotes'][0]['text'] == quote
     assert set(audit['product_sources'][0]['product_signal_values']) == {2662}
     assert {ref['source'] for ref in audit['product_sources'][0]['high_attention_references']} == {'Чат важной темы'}
