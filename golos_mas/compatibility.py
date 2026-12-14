@@ -200,12 +200,11 @@ def inspect_package(path):
             'font_families':families,'embedded_fonts':embedded,'missing_custom_fonts':missing_custom,'missing_font_styles':missing_styles,
             'text_auto_fit':dict(fit),'svg_without_raster_fallback':svg_without_fallback,'issues':issues,
             'structural_errors':sum(item['severity']=='error' for item in issues),
-            'native_powerpoint_windows':{'verified':False,'reason':'requires_actual_windows_powerpoint_run'},
             'validation_scope':'OPC links, content types and selected DrawingML checks; not full XSD validation'}
 
 
 def main():
-    parser=argparse.ArgumentParser(description='Проверить структуру PPTX и риски переноса в PowerPoint для Windows')
+    parser=argparse.ArgumentParser(description='Проверить структуру PPTX и используемые шрифты')
     parser.add_argument('presentation');parser.add_argument('--output',help='Сохранить диагностический JSON')
     args=parser.parse_args()
     if args.output and Path(args.output).resolve()==Path(args.presentation).resolve():parser.error('Отчёт не должен совпадать с презентацией')
@@ -216,7 +215,6 @@ def main():
         output.write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding='utf-8')
     print(f'Слайдов: {report["slide_count"]}; ошибок структуры: {report["structural_errors"]}; встроенных начертаний: {len(report["embedded_fonts"])}')
     if report['missing_custom_fonts']:print('Не встроены: '+', '.join(report['missing_custom_fonts']))
-    print('Проверка настоящим PowerPoint на Windows ещё не выполнена.')
     if report['structural_errors']:raise SystemExit(1)
 
 

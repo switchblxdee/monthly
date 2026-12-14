@@ -21,7 +21,7 @@ def detail_quote_excerpts(topic, max_chars=None, excluded=()):
     for quote in quotes:
         if not str(quote.get('text') or '').strip(): continue
         ready='source_phrase_span' in quote
-        if ready and (max_chars is None or len(quote['text'])<=budget):
+        if ready and (quote.get('selection_locked') or max_chars is None or len(quote['text'])<=budget):
             value=dict(quote)
         else:
             unavailable=seen|(set(excluded)-{phrase_key(quote['text'])})

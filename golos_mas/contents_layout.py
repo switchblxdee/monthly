@@ -1,5 +1,17 @@
 """Contents cards share one type size and grow to fit their own product lists."""
+import re
+
 from .detail_widgets import paragraph_lines
+from .source_inventory import product_identity
+
+SECTION_ORDER = ('SberUser', 'SberWorks', 'SberInfra', 'SberData', 'SberНадежность', 'ДОПС', 'Прочее')
+SECTION_RANK = {product_identity(label): rank for rank, label in enumerate(SECTION_ORDER)}
+
+
+def ordered_sections(groups):
+    # Unknown owners retain their Excel order, after the named product sections.
+    return dict(sorted(groups.items(), key=lambda pair: SECTION_RANK.get(product_identity(pair[0]), len(SECTION_RANK))))
+
 
 FONT_POINTS = 11
 CARD_WIDTH = 3.10
@@ -10,6 +22,9 @@ COLUMNS = 4
 
 def display_name(value):
     text=' '.join(str(value).split())
+    # Abbreviations apply only to labels. Full product names remain join keys.
+    if alias := re.search(r'\(\s*(?:инфраструктурный\s+)?(RLM|IDM)\s*\)$', text, re.I):
+        return alias[1].upper()
     if len(text)<=250: return text
     prefix=text[:249]
     return (prefix.rpartition(' ')[0] or prefix)+'…'
@@ -36,25 +51,37 @@ def split_cards(cards):
 
 
 def place_cards(cards):
-    used=[0.0]*COLUMNS
-    placements=[]
-    for i in sorted(range(len(cards)),key=lambda i:-card_height(*cards[i])):
-        height=card_height(*cards[i])
-        column=next((column for column in range(COLUMNS) if used[column]+height<=AREA_HEIGHT+1e-8),None)
-        if column is None: continue
-        placements.append((i,.35+column*3.22,.98+used[column],height))
-        used[column]+=height+GAP
-    # Packing large cards first must not put group 07 before group 01.
-    columns={}
-    for item in placements:
-        columns.setdefault(item[1],[]).append(item)
-    ordered=sorted(columns.values(),key=lambda column:min(item[0] for item in column))
-    placements=[]
-    for column,items in enumerate(ordered):
-        y=.98
-        for i,_,_,height in sorted(items):
-            placements.append((i,.35+column*3.22,y,height));y+=height+GAP
-    return sorted(placements)
+    """Read down each column, then across. Keep the same order on subsequent pages."""
+    heights = [card_height(*card) for card in cards]
+
+    def pack(limit):
+        result = []
+        column, used = 0, 0.0
+        for i, height in enumerate(heights):
+            if height > limit + 1e-8:
+                break
+            if used + height > limit + 1e-8:
+                column += 1
+                used = 0.0
+            if column == COLUMNS:
+                break
+            result.append((i, .35 + column * 3.22, .98 + used, height))
+            used += height + GAP
+        return result
+
+    # Fit the largest ordered prefix, then balance those cards over the columns.
+    best = pack(AREA_HEIGHT)
+    if not best:
+        return []
+    low, high = max(item[3] for item in best), AREA_HEIGHT
+    for _ in range(16):
+        limit = (low + high) / 2
+        trial = pack(limit)
+        if len(trial) == len(best):
+            high, best = limit, trial
+        else:
+            low = limit
+    return best
 
 
 def paginate_cards(cards):

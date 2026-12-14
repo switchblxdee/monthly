@@ -461,8 +461,6 @@ def timing_icons(status):
 
 def contents_cards(groups):
     from .contents_layout import paginate_cards
-    # Available space varies between blocks in the supplied table of contents.
-    capacities=(6,6,4,2,2,6)
     queue=[]
     rank={'высокое внимание':3,'потенциальный риск':2,'наблюдение':1}
     for owner,items in groups.items():
@@ -883,6 +881,8 @@ def make_deck(template, output, state, *, rendered_quotes=None):
     product_owners=defaultdict(set)
     for t in state['topics']: product_owners[product_key(t['product'])].add(product_key(t.get('owner')))
     report=state.get('promise_report')
+    from .contents_layout import ordered_sections
+    groups = ordered_sections(groups)
     toc_groups=dict(groups)
     toc_groups[PROMISES_SECTION]=[{'product':'Статистика и переносы'}] if report else []
     toc_pages=contents_cards(toc_groups);spans={}

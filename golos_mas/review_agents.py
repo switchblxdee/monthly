@@ -72,8 +72,17 @@ class ToolReviewAgent:
                     'signal_sum': t.get('signal_sum'), 'selected_quotes': len(t.get('quotes', [])),
                     'quote_selection': t.get('quote_selection')}
             if role == 'evidence' and allow_text:
-                data['quotes'] = [{'source': str(q.get('source') or '')[:200], 'text': str(q.get('text') or '')[:800]}
-                                  for q in t.get('quotes', [])[:3]]
+                from .agents import support_by_row
+                from .excerpts import display_phrase
+                support = support_by_row(t)
+                locked = {(p['sheet'],p['row']):p for p in t.get('selected_phrases', [])}
+                data['quotes'] = []
+                for q in t.get('quotes', [])[:3]:
+                    key = (q.get('sheet'), q.get('row'))
+                    phrase = (locked.get(key) if 'selected_phrases' in t else
+                              display_phrase(q.get('text'), t.get('topic',''), support_text=support.get(key,'')))
+                    if phrase:
+                        data['quotes'].append({'source':str(q.get('source') or '')[:200], 'text':phrase['text']})
             return json.dumps(data, ensure_ascii=False, default=str)
 
         tools = [inspect_overview, inspect_topic]

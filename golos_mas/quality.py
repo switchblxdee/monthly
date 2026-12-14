@@ -56,11 +56,18 @@ class QualityAgent:
                     if referenced-valid: raise ValueError(f'{slide}: отсутствуют связи {sorted(referenced-valid)}')
                 topic_slides={};topic_phrases={};product_phrases={}
                 topic_products={(topic['sheet'],topic['row']):(product_key(topic.get('owner')),product_key(topic.get('product'))) for topic in state.get('topics',[])}
+                approved = {
+                    (t['sheet'],t['row']): {(p['sheet'],p['row'],p['text']) for p in t['selected_phrases']}
+                    for t in state.get('topics',[]) if 'selected_phrases' in t
+                }
                 for quote in state.get('rendered_quotes') or []:
                     if len(quote['text'])>MAX_PHRASE_LENGTH:
                         raise ValueError('В презентацию попала слишком длинная цитата')
                     reference=quote['topic_reference']
                     topic=(reference['sheet'],reference['row'])
+                    source = quote.get('source_reference', {})
+                    if topic in approved and (source.get('sheet'),source.get('row'),quote['text']) not in approved[topic]:
+                        raise ValueError(f'{topic[0]}!{topic[1]}: фраза или её источник отличаются от выбора GigaChat')
                     previous_slide=topic_slides.setdefault(topic,quote['slide'])
                     if previous_slide!=quote['slide']:
                         raise ValueError(f'{topic[0]}!{topic[1]}: примеры одной темы разделены между слайдами')

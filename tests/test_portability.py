@@ -121,38 +121,12 @@ def test_placeholder_font_is_resolved_and_made_explicit(tmp_path):
     assert inspect_package(target)['svg_without_raster_fallback']==0
 
 
-def test_failed_windows_stage_removes_staging_and_keeps_published_file(tmp_path):
-    from golos_mas.portable import WindowsCompatibilityAgent
+def test_failed_compatibility_stage_removes_staging_and_keeps_published_file(tmp_path):
+    from golos_mas.portable import CompatibilityAgent
     target=tmp_path/'old.pptx';target.write_bytes(b'old published file')
     staging=tmp_path/'staging.pptx';staging.write_bytes(b'invalid zip')
-    with pytest.raises(Exception):WindowsCompatibilityAgent()({'output':str(staging),'staging_target':str(target)})
+    with pytest.raises(Exception):CompatibilityAgent()({'output':str(staging),'staging_target':str(target)})
     assert target.read_bytes()==b'old published file' and not staging.exists()
-
-
-def test_windows_font_mapping_keeps_bold_and_does_not_change_quotes():
-    from golos_mas.portable import normalize_windows_fonts
-    original='«Ошибка ✱ в клиентском приложении.»'
-    parts={'ppt/slides/slide1.xml':f'<p:sld xmlns:p="{P}" xmlns:a="{A}"><a:r><a:rPr><a:latin typeface="SB Sans Display Semibold"/></a:rPr><a:t>{original}</a:t></a:r><a:r><a:rPr/><a:t>◉ </a:t></a:r></p:sld>'.encode()}
-    normalize_windows_fonts(parts);root=ET.fromstring(parts['ppt/slides/slide1.xml'])
-    assert root.find('.//a:latin',N).get('typeface')=='Arial'
-    assert root.find('.//a:rPr',N).get('b')=='1'
-    assert root.find('.//a:t',N).text==original
-    assert root.findall('.//a:t',N)[1].text=='◉ '
-
-
-def test_complex_script_font_does_not_make_latin_quotes_bold():
-    from golos_mas.portable import normalize_windows_fonts
-    parts={'ppt/slides/slide1.xml':f'<p:sld xmlns:p="{P}" xmlns:a="{A}"><a:r><a:rPr b="0"><a:latin typeface="SB Sans Display Light"/><a:cs typeface="SB Sans Display Semibold"/></a:rPr><a:t>«Не могу войти.»</a:t></a:r></p:sld>'.encode()}
-    normalize_windows_fonts(parts)
-    assert ET.fromstring(parts['ppt/slides/slide1.xml']).find('.//a:rPr',N).get('b')=='0'
-
-
-def test_linux_metric_fallback_never_embeds_liberation_as_arial(tmp_path):
-    test_font(tmp_path/'liberation.ttf',family='Liberation Sans')
-    catalog=FontCatalog([tmp_path],include_system=False,windows_standard=True)
-    assert catalog.width('Тема',10,'Arial') is not None
-    assert catalog.find('Arial').family=='Liberation Sans'
-    assert 'metrics only' in catalog.metric_substitutions['Arial']
 
 
 def test_paragraph_edge_spacing_flag_is_respected(tmp_path):
@@ -171,29 +145,14 @@ def test_no_font_preflight_fails_before_model_calls(tmp_path,monkeypatch):
     monkeypatch.setattr('golos_mas.typography.index_fonts',lambda *a,**k:([],[]))
     template=tmp_path/'template.pptx'
     with ZipFile(template,'w') as archive:
-        for i in (1,2,3,4,5,6,12,47):archive.writestr(f'ppt/slides/slide{i}.xml','unused')
+        archive.writestr('ppt/presentation.xml', '<root/>')
+        archive.writestr('ppt/_rels/presentation.xml.rels', '<Relationships/>')
+        for i in (1,2,3,4,5,6,12,47):archive.writestr(f'ppt/slides/slide{i}.xml','<root/>')
     class Model:
         def invoke(self,*args):pytest.fail('No model calls are allowed before font validation')
     with pytest.raises(FontEmbeddingError,match='Не найдены шрифты'):
-        create_graph(Model(),use_model_quotes=True,use_model_matching=True).invoke(dict(template=str(template),target_platform='windows',workbook='not-read.xlsx',output=str(tmp_path/'out.pptx')))
+        create_graph(Model(),use_model_quotes=True,use_model_matching=True).invoke(dict(template=str(template),font_dirs=[str(tmp_path)],workbook='not-read.xlsx',output=str(tmp_path/'out.pptx')))
     assert not (tmp_path/'out.pptx').exists()
-
-
-def test_windows_plain_mode_keeps_the_existing_template_free_workflow(tmp_path):
-    import shutil
-    from openpyxl import Workbook
-    from golos_mas.graph import create_graph
-    if not shutil.which('soffice'):pytest.skip('Plain renderer requires LibreOffice')
-    catalog=FontCatalog(windows_standard=True)
-    if catalog.find('Arial') is None:pytest.skip('Install Arial or Liberation Sans')
-    book=Workbook();sheet=book.active;sheet.title='P'
-    sheet.append(['владелец','продукт','тема','общий балл'])
-    sheet.append(['Команда','Продукт','Сбой входа',9]);book.save(tmp_path/'input.xlsx')
-    result=create_graph().invoke(dict(workbook=str(tmp_path/'input.xlsx'),current_sheet='P',period='Ноябрь',
-                                     target_platform='windows',output=str(tmp_path/'out.pptx')))
-    assert result['compatibility']['font_families']==['Arial']
-    assert result['compatibility']['structural_errors']==0
-    assert not result['compatibility']['text_bounds']['overflows']
 
 
 def test_serialization_keeps_libreoffice_p14_choice_namespace():
@@ -210,36 +169,17 @@ def test_serialization_keeps_libreoffice_p14_choice_namespace():
 
 
 @pytest.mark.skipif(not os.environ.get('GOLOS_TEST_TEMPLATE'),reason='Set GOLOS_TEST_TEMPLATE')
-def test_windows_pipeline_uses_standard_fonts_and_freezes_geometry(tmp_path):
+def test_single_template_profile_keeps_original_fonts(tmp_path):
     from openpyxl import Workbook
     from golos_mas.graph import create_graph
-    catalog=FontCatalog(windows_standard=True)
-    if catalog.find('Arial') is None:pytest.skip('Install Arial or Liberation Sans for native metric integration')
-    book=Workbook();sheet=book.active;sheet.title='приоритет ноябрь'
-    sheet.append(['владелец','продукт','тема','общий балл','длительность','CSAT','дельта CSAT','ПроМнение','дельта ПроМнения'])
-    sheet.append(['Команда','Продукт','Сбой входа',9,1,4.46,-.03,4.3,1])
-    detail=book.create_sheet('SW');detail.append(['источник','продукт','тема','Маскированный текст из источника','сигнал'])
-    detail.append(['Чат','Продукт','Сбой входа','После обновления не могу войти в приложение.',1])
-    book.save(tmp_path/'input.xlsx');path=tmp_path/'out.pptx'
-    result=create_graph().invoke(dict(workbook=str(tmp_path/'input.xlsx'),current_sheet='приоритет ноябрь',report_month='2026-11',template=os.environ['GOLOS_TEST_TEMPLATE'],target_platform='windows',font_catalog=catalog,output=str(path),period='Ноябрь'))
-    report=result['compatibility']
-    assert report['font_policy']=='windows-standard-arial'
-    assert report['font_families']==['Arial']
-    assert report['structural_errors']==0 and not report['missing_custom_fonts']
-    assert report['text_bounds']['checked_blocks']>100
-    assert not report['text_bounds']['overflows'] and not report['text_bounds']['unsupported_blocks']
-    assert not report['text_auto_fit'].get('spAutoFit') and not report['text_auto_fit'].get('normAutofit')
-    assert not report['svg_without_raster_fallback']
-    assert not report['native_powerpoint_windows']['verified']
-    with ZipFile(path) as archive:
-        assert not any(n.startswith('ppt/fonts/') for n in archive.namelist())
-        assert all(b'SB Sans' not in archive.read(n) for n in archive.namelist() if n.startswith('ppt/slides/') and n.endswith('.xml'))
-        # A word can remain inside its cell while its final letter wraps onto
-        # another line. Protect the overview header against that visual defect.
-        root=ET.fromstring(archive.read('ppt/slides/slide6.xml'))
-        table=root.find('.//a:tbl',N)
-        cell=table.find('a:tr',N).findall('a:tc',N)[-3]
-        assert ''.join(x.text or '' for x in cell.findall('.//a:t',N))=='Повторяемость'
-        props=cell.find('.//a:rPr',N);margins=cell.find('a:tcPr',N)
-        available=int(table.findall('a:tblGrid/a:gridCol',N)[-3].get('w'))-int(margins.get('marL'))-int(margins.get('marR'))
-        assert catalog.width('Повторяемость',int(props.get('sz'))/100,'Arial',bold=True)<=available/12700
+    book=Workbook()
+    book.active.title='приоритет ноябрь'
+    book.active.append(['владелец','продукт','тема','общий балл'])
+    book.active.append(['SberWorks','Сервис','Пропали настройки',9])
+    book.save(tmp_path/'input.xlsx')
+    state=create_graph().invoke(dict(workbook=str(tmp_path/'input.xlsx'),report_month='2026-11',
+        template=os.environ['GOLOS_TEST_TEMPLATE'],output=str(tmp_path/'report.pptx')))
+    info=state['compatibility']
+    assert info['font_policy']=='template' and 'target_platform' not in info
+    assert 'SB Sans Display Light' in info['font_families']
+    assert info['structural_errors']==0

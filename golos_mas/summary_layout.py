@@ -144,12 +144,12 @@ def score_text(topic):
     score = int(topic['score'])
     value = topic.get('count')
     if not valid_signal(value):
-        return f'(балл {score}/12, сигналов: нет данных)'
+        return f'(балл {score}/12,', 'сигналов: нет данных)'
     value = int(value)
     ending = value % 10 if not 11 <= value % 100 <= 14 else 0
     word = {1: 'сигнал', 2: 'сигнала', 3: 'сигнала', 4: 'сигнала'}.get(ending, 'сигналов')
     amount = f'{value:,}'.replace(',', ' ')
-    return f'(балл {score}/12, {amount} {word})'
+    return f'(балл {score}/12,', f'{amount} {word})'
 
 
 def table_with_zone_badges(root, topics):
@@ -181,7 +181,16 @@ def table_with_zone_badges(root, topics):
         first_styled = next((i for i, p in enumerate(paragraphs) if p.find('a:r', N) is not None), 0)
         for unstyled in paragraphs[:first_styled]:
             zone_body.remove(unstyled)
-        replace_text(zone, score_text(topic))
+        score_line, signals_line = score_text(topic)
+        replace_text(zone, score_line)
+        # An explicit DrawingML line break keeps the number and its unit together.
+        paragraph = zone_body.find('a:p', N)
+        score_run = paragraph.find('a:r', N)
+        count_run = copy.deepcopy(score_run)
+        count_run.find('a:t', N).text = signals_line
+        pos = list(paragraph).index(score_run) + 1
+        paragraph.insert(pos, ET.Element(f'{{{A}}}br'))
+        paragraph.insert(pos + 1, count_run)
         zone.find('a:tcPr', N).set('marT', '300000')
         replace_text(status, fit_cell_text(status_text(topic), column_widths[2], height))
         for cell in (name, zone, status):

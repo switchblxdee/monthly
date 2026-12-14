@@ -116,7 +116,7 @@ def test_four_agents_use_only_analytical_model_calls(tmp_path):
     assert [x['agent'] for x in decisions]==['data','analyst','editor','presentation']
     assert [x['model_calls'] for x in decisions] == [0, 1, 1, 0]
     assert all(x['orchestration_model_calls'] == 0 for x in decisions)
-    assert decisions[3]['tools']==['build_presentation','check_windows_compatibility','validate_presentation','save_presentation']
+    assert decisions[3]['tools']==['build_presentation','check_compatibility','validate_presentation','save_presentation']
     assert model.match_calls == model.quote_calls == 1
     assert result['topics'][0]['quotes'][0]['text']=='Нет доступа'
     assert result['coverage']['quote_model_calls_attempted']==1 and out.is_file()

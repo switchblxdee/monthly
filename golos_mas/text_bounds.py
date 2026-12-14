@@ -1,7 +1,6 @@
 """Measure horizontal DrawingML text using supplied static font advances.
 
-Checks are conservative estimates, not an emulation of Windows text rendering.
-The audit and Windows COM verifier keep those two validation stages separate.
+These estimates complement visual inspection in the target application.
 """
 import math
 import re

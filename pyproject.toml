@@ -5,8 +5,7 @@ build-backend = "setuptools.build_meta"
 name = "golos-it-mas"
 dynamic = ["version"]
 requires-python = ">=3.10"
-dependencies = ["openpyxl>=3.1,<4", "langgraph>=1,<2", "langchain-gigachat>=0.5,<0.6",
-                "fonttools>=4.50,<5; sys_platform == 'win32'"]
+dependencies = ["openpyxl>=3.1,<4", "langgraph>=1,<2", "langchain-gigachat>=0.5,<0.6"]
 [project.optional-dependencies]
 portable = ["fonttools>=4.50,<5"]
 [project.scripts]

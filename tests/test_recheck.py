@@ -229,15 +229,9 @@ def test_partial_scope_warns_about_previous_owners(tmp_path):
     assert any('Проверьте сопоставимость' in warning for warning in result['warnings'])
 
 
-@pytest.mark.parametrize('host,requested,expected', [
-    ('win32', None, 'windows'), ('linux', None, 'linux'), ('darwin', 'native', 'macos'),
-    ('linux', 'windows', 'windows'), ('win32', 'macos', 'macos'),
-])
-def test_graph_and_cli_resolve_target_os_the_same_way(host, requested, expected, monkeypatch):
+@pytest.mark.parametrize('host', ['win32', 'linux', 'darwin'])
+def test_all_hosts_use_the_template_without_a_target_os(host, monkeypatch):
     import sys
-    from golos_mas.portable import WindowsFontPreflight, resolve_target_platform
-
+    from golos_mas.portable import FontPreflight
     monkeypatch.setattr(sys, 'platform', host)
-    assert resolve_target_platform(requested) == expected
-    profile = WindowsFontPreflight()({'target_platform': requested, 'font_catalog': object()})
-    assert profile == {'target_platform': expected, 'windows_ready': expected == 'windows'}
+    assert FontPreflight()({}) == {}

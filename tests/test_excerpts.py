@@ -46,7 +46,7 @@ def test_model_sees_relevant_passage_and_full_selected_message_is_retained():
         def invoke(self, messages):
             payload = json.loads(messages[-1].content)
             excerpt = payload['кандидаты'][0]['текст']
-            assert problem in excerpt and len(excerpt) <= 800
+            assert excerpt == problem
             return SimpleNamespace(content='{"номера": [1]}')
 
     result = QuoteSelectionAgent(Model(), True)({

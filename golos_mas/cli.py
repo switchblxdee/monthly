@@ -60,24 +60,16 @@ def main():
     p.add_argument('--promises-json',help='Необязательный снимок реестра обещаний')
     p.add_argument('--statuses-json',help='Дополнительный файл статусов и сроков')
     p.add_argument('--template',help='Исходный PPTX образца для сохранения оформления')
-    p.add_argument('--target-platform',choices=['native','windows','macos','linux'],default='native',help='ОС получателя: windows — Arial и проверка вёрстки; macos/linux — исходные шрифты; native — ОС сборки')
-    p.add_argument('--windows-ready',action='store_true',help='Синоним --target-platform windows')
-    p.add_argument('--keep-sb-sans',action='store_true',help='Для Windows сохранить и встроить SB Sans вместо стандартного Arial')
-    p.add_argument('--font-dir',action='append',dest='font_dirs',default=[],help='Дополнительный каталог статических TTF; можно указать несколько раз')
+    p.add_argument('--font-dir',action='append',dest='font_dirs',default=[],help='Необязательный каталог статических TTF для проверки и встраивания SB Sans')
     p.add_argument('--period',help='Название периода на слайдах; по умолчанию из --report-month'); p.add_argument('--output',required=True)
     p.add_argument('--gigachat-match',action='store_true',help='Сопоставлять темы через внутренний GigaChat')
-    p.add_argument('--gigachat-max-candidates',type=int,default=0,help='Лимит уникальных обращений на тему: 0 — без лимита')
-    p.add_argument('--max-quotes-per-topic',type=int,choices=[1,2,3],default=3,help='Максимум выбранных цитат на детальных страницах темы (по умолчанию 3)')
-    p.add_argument('--gigachat-quotes',action='store_true',help='Отправлять маскированные обращения во внутренний GigaChat для выбора цитат')
+    p.add_argument('--gigachat-max-candidates',type=int,default=0,help='Лимит уникальных фраз на тему после фильтрации (0 — без лимита)')
+    p.add_argument('--max-quotes-per-topic',type=int,choices=[1,2,3],default=3,help='Отобрать до 1–3 цитат на тему (по умолчанию 3, на слайде до 2)')
+    p.add_argument('--gigachat-quotes',action='store_true',help='Передавать короткие фразы из маскированных обращений во внутренний GigaChat для выбора цитат')
     p.add_argument('--gigachat',action='store_true',help='Разрешить запросы к внутреннему GigaChat для сопоставления тем или выбора цитат')
     args=p.parse_args()
-    from .portable import resolve_target_platform
-    args.target_platform = resolve_target_platform(args.target_platform, args.windows_ready)
-    args.windows_ready=args.target_platform=='windows'
-    if args.font_dirs and not args.windows_ready:p.error('--font-dir требует --windows-ready')
-    if args.keep_sb_sans and not args.windows_ready:p.error('--keep-sb-sans используется с --target-platform windows')
-    from .portable import WindowsFontPreflight
-    font_state={'windows_ready':args.windows_ready,'target_platform':args.target_platform,'windows_font_policy':'sb-sans' if args.keep_sb_sans else 'standard','font_dirs':args.font_dirs,'template':args.template}
+    from .portable import FontPreflight
+    font_state = {'font_dirs': args.font_dirs, 'template': args.template}
     if args.gigachat_max_candidates<0: p.error('--gigachat-max-candidates должен быть неотрицательным')
     if args.gigachat_max_candidates and not args.gigachat_quotes: p.error('--gigachat-max-candidates требует --gigachat-quotes')
     if (args.gigachat_quotes or args.gigachat_match) and not args.gigachat: p.error('--gigachat-quotes и --gigachat-match требуют --gigachat')
@@ -96,7 +88,7 @@ def main():
     inputs=[Path(value).resolve() for value in (args.workbook,args.template,args.statuses_json,args.promises_json,args.topic_map_json,args.schema_json) if value]
     if any(path.resolve() in inputs for path in (output_path,audit_path)):
         p.error('Выходная презентация и файл аудита не должны совпадать с исходными файлами')
-    try:font_state.update(WindowsFontPreflight()(font_state))
+    try:font_state.update(FontPreflight()(font_state))
     except (OSError,ValueError) as exc:p.error(str(exc))
     llm=None
     if args.gigachat_match or args.gigachat_quotes:
@@ -118,7 +110,7 @@ def main():
             result=create_graph(llm, use_model_quotes=args.gigachat_quotes, use_model_matching=args.gigachat_match,max_quote_candidates=args.gigachat_max_candidates).invoke({**font_state,'workbook':args.workbook,'schema_json':args.schema_json,'mau_boundaries':args.mau_boundaries,'template':args.template,'statuses_json':args.statuses_json,'promises_json':args.promises_json,'topic_map_json':args.topic_map_json,'current_sheet':args.current_sheet,'previous_sheet':args.previous_sheet,'auto_previous':not args.no_previous,'detail_sheets':args.detail_sheets,'period':args.period,'report_month':args.report_month,'infer_period':True,'max_quotes_per_topic':args.max_quotes_per_topic,'output':str(staged_deck)})
         except CompatibilityError as exc:
             with tempfile.NamedTemporaryFile(prefix='golos-failed-check-',suffix='.json',dir=output_path.parent,mode='w',encoding='utf-8',delete=False) as diagnostic:
-                json.dump({'native_powerpoint_windows':{'verified':False},'failure':str(exc),**exc.report},diagnostic,ensure_ascii=False,indent=2)
+                json.dump({'failure':str(exc),**exc.report},diagnostic,ensure_ascii=False,indent=2)
             p.exit(2,f'{exc} Диагностика: {diagnostic.name}; {usage.format_summary()}\n')
         except (FontEmbeddingError, ValueError) as exc:
             p.exit(2,f'{exc} {usage.format_summary()}\n')
@@ -127,9 +119,6 @@ def main():
         publish_report(staged_deck, staged_audit, output_path, audit_path)
     print(f"Готово: {output_path}; слайдов: {result['slide_count']}; предупреждений: {len(result['warnings'])}; "
           f"аудит: {audit_path}; {usage.format_summary()}")
-    compatibility=result.get('compatibility',{})
-    print(f'Профиль PPTX: {compatibility.get("profile","standard")}; встроенных начертаний: {len(compatibility.get("embedded_fonts",[]))}; проверка настоящим PowerPoint на Windows: ещё не выполнена.')
-    if compatibility.get('missing_custom_fonts'):print('Для Windows не встроены шрифты: '+', '.join(compatibility['missing_custom_fonts'])+'. Для стандартного Arial используйте --target-platform windows; для встраивания SB Sans добавьте --keep-sb-sans --font-dir /путь/к/SB-Sans.')
 
 
 def _private_file(path, flags):

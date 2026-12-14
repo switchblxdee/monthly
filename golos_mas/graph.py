@@ -15,7 +15,7 @@ from .semantic_matching import SemanticMatchingAgent
 from .methodology import PrioritizationAgent
 from .review_agents import ToolReviewAgent
 from .source_inventory import SourceInventory
-from .portable import WindowsFontPreflight, WindowsCompatibilityAgent
+from .portable import FontPreflight, CompatibilityAgent
 
 class ReportState(TypedDict, total=False):
     schema_json: str | None
@@ -29,9 +29,6 @@ class ReportState(TypedDict, total=False):
     coverage: dict[str, Any]
     statuses_json: str | None
     template: str | None
-    windows_ready: bool
-    windows_font_policy: str
-    target_platform: str
     font_dirs: list[str]
     font_catalog: Any
     compatibility: dict[str, Any]
@@ -79,7 +76,7 @@ class SelectPresentationAgent:
         try:
             staged_state=dict(state,output=str(staging))
             from .typography import use_catalog
-            with use_catalog(state.get('font_catalog') if state.get('windows_ready') else None):
+            with use_catalog(state.get('font_catalog')):
                 result=(TemplatePresentationAgent() if state.get('template') else PresentationAgent())(staged_state)
             return {**result,'staging_target':str(target)}
         except BaseException:
@@ -114,10 +111,10 @@ def create_graph(llm=None, use_model_quotes=False, use_model_matching=False, max
         return create_agent_team(llm, use_model_quotes, use_model_matching, max_quote_candidates)
     # Explicit programmatic review mode for callers using agentic=False.
     graph=StateGraph(ReportState)
-    for name,agent in [('font_preflight',WindowsFontPreflight()),('excel',ExcelAgent()),('source_inventory',SourceInventory()),('prioritization',PrioritizationAgent()),('topic_mapping',TopicMappingAgent()),('semantic_matching',SemanticMatchingAgent(llm,use_model_matching)),('analytics',AnalyticsAgent()),('matching_review',ToolReviewAgent(llm,'matching',retry_allowed=use_model_matching)),('statuses',StatusAgent()),('promises',PromisesAgent()),('evidence',EvidenceAgent()),('quote_selection',QuoteSelectionStage(llm,use_model_quotes,max_quote_candidates)),('evidence_review',ToolReviewAgent(llm,'evidence',allow_text=use_model_quotes,retry_allowed=use_model_quotes)),('quote_limit',QuoteLimitAgent()),('coverage',CoverageAgent()),('narrative',MonthlySummaryAgent()),('presentation',SelectPresentationAgent()),('windows_compatibility',WindowsCompatibilityAgent()),('quality',QualityAgent()),('publish',PublishAgent())]:
+    for name,agent in [('font_preflight',FontPreflight()),('excel',ExcelAgent()),('source_inventory',SourceInventory()),('prioritization',PrioritizationAgent()),('topic_mapping',TopicMappingAgent()),('semantic_matching',SemanticMatchingAgent(llm,use_model_matching)),('analytics',AnalyticsAgent()),('matching_review',ToolReviewAgent(llm,'matching',retry_allowed=use_model_matching)),('statuses',StatusAgent()),('promises',PromisesAgent()),('evidence',EvidenceAgent()),('quote_selection',QuoteSelectionStage(llm,use_model_quotes,max_quote_candidates)),('evidence_review',ToolReviewAgent(llm,'evidence',allow_text=use_model_quotes,retry_allowed=use_model_quotes)),('quote_limit',QuoteLimitAgent()),('coverage',CoverageAgent()),('narrative',MonthlySummaryAgent()),('presentation',SelectPresentationAgent()),('compatibility',CompatibilityAgent()),('quality',QualityAgent()),('publish',PublishAgent())]:
         graph.add_node(name,agent)
     graph.add_edge(START,'font_preflight');graph.add_edge('font_preflight','excel')
-    for left,right in [('excel','source_inventory'),('source_inventory','prioritization'),('prioritization','topic_mapping'),('topic_mapping','semantic_matching'),('semantic_matching','analytics'),('analytics','matching_review'),('statuses','promises'),('promises','evidence'),('evidence','quote_selection'),('quote_selection','evidence_review'),('quote_limit','coverage'),('coverage','narrative'),('narrative','presentation'),('presentation','windows_compatibility'),('windows_compatibility','quality'),('quality','publish'),('publish',END)]:
+    for left,right in [('excel','source_inventory'),('source_inventory','prioritization'),('prioritization','topic_mapping'),('topic_mapping','semantic_matching'),('semantic_matching','analytics'),('analytics','matching_review'),('statuses','promises'),('promises','evidence'),('evidence','quote_selection'),('quote_selection','evidence_review'),('quote_limit','coverage'),('coverage','narrative'),('narrative','presentation'),('presentation','compatibility'),('compatibility','quality'),('quality','publish'),('publish',END)]:
         graph.add_edge(left,right)
     graph.add_conditional_edges('matching_review',lambda state: state.get('matching_review_action','accept'),{'retry':'semantic_matching','accept':'statuses'})
     graph.add_conditional_edges('evidence_review',lambda state: state.get('evidence_review_action','accept'),{'retry':'quote_selection','accept':'quote_limit'})
@@ -155,7 +152,7 @@ def create_agent_team(llm=None, use_model_quotes=False, use_model_matching=False
     graph = StateGraph(ReportState)
     workers = [
         SequentialReportAgent('data', [
-            ('validate_windows_fonts', WindowsFontPreflight()),
+            ('validate_fonts', FontPreflight()),
             ('read_workbook', ExcelAgent()),
             ('inventory_sources', SourceInventory()),
             ('apply_prioritization', PrioritizationAgent()),
@@ -176,7 +173,7 @@ def create_agent_team(llm=None, use_model_quotes=False, use_model_matching=False
         ], lambda state: state['coverage']['quote_model_calls_attempted']),
         SequentialReportAgent('presentation', [
             ('build_presentation', SelectPresentationAgent()),
-            ('check_windows_compatibility', WindowsCompatibilityAgent()),
+            ('check_compatibility', CompatibilityAgent()),
             ('validate_presentation', QualityAgent()),
             ('save_presentation', PublishAgent()),
         ]),

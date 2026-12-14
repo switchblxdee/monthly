@@ -83,7 +83,8 @@ def build_pages(state):
     for part in chunks(wrap_paragraphs(summary),20): pages.append(page('Summary',part,'Показатели рассчитаны по предоставленному листу'))
     groups=defaultdict(list)
     for t in topics: groups[str(t.get('owner') or 'Владелец не указан')].append(t)
-    for owner,items in groups.items():
+    from .contents_layout import ordered_sections
+    for owner,items in ordered_sections(groups).items():
         pages.append(page(owner,['Темы, требующие внимания']))
         lines=[]
         for t in items:

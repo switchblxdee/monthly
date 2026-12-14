@@ -11,20 +11,14 @@ _active=ContextVar('golos_font_catalog',default=None)
 
 
 class FontCatalog:
-    def __init__(self,paths=(), *, include_system=True, windows_standard=False):
+    def __init__(self,paths=(), *, include_system=True):
         self.faces,self.unreadable=index_fonts(paths,include_system=include_system)
         self._metrics={}
-        self.windows_standard=windows_standard
         self.metric_substitutions={}
         self.used_faces={}
 
     def find(self,family,bold=False,italic=False):
-        if self.windows_standard and family.casefold().startswith('sb sans'):
-            bold=bold or 'semibold' in family.casefold();family='Arial'
-        face=match_font(self.faces,family,bold,italic)
-        if face is None and self.windows_standard and family.casefold()=='arial':
-            face=match_font(self.faces,'Liberation Sans',bold,italic)
-            if face is not None:self.metric_substitutions['Arial']='Liberation Sans (metrics only; PPTX requests Arial)'
+        face = match_font(self.faces, family, bold, italic)
         if face is not None:self.used_faces[face.sha256]=face
         return face
 
@@ -88,13 +82,11 @@ class FontCatalog:
             if custom_only and item['family'].casefold() in COMMON_WINDOWS_FONTS:continue
             face=self.find(item['family'],item['bold'],item['italic'])
             if face is None:missing.append(item['family']);continue
-            if self.windows_standard and (face.bold!=item['bold'] or face.italic!=item['italic']):
-                raise FontEmbeddingError('Для Arial нужны четыре настоящих начертания: Regular, Bold, Italic, Bold Italic. Установите полный набор Arial или Liberation Sans.')
             if (require_embedding and not face.editable_embedding) or face.variable or not face.true_type:
                 raise FontEmbeddingError(f'{face.full_name}: требуется статический TTF с разрешением на редактируемое встраивание (fsType={face.fs_type}).')
             self.require_characters(face,item['characters'])
         if missing:
-            hint='Установите Arial или пакет fonts-liberation (Liberation Sans) на Linux.' if self.windows_standard else 'Укажите --font-dir с файлами SB Sans.'
+            hint='Укажите --font-dir с файлами SB Sans.'
             raise FontEmbeddingError('Не найдены шрифты: '+', '.join(sorted(set(missing)))+'. '+hint+' Вызовы GigaChat не требуются для исправления этой ошибки.')
 
 
