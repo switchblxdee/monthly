@@ -6,12 +6,15 @@ from pathlib import Path
 from zipfile import ZipFile, ZIP_DEFLATED
 import xml.etree.ElementTree as ET
 from .agents import valid_signal, display_signal_count
+from .ooxml import set_solid_fill
 
 P='http://schemas.openxmlformats.org/presentationml/2006/main'
 A='http://schemas.openxmlformats.org/drawingml/2006/main'
 R='http://schemas.openxmlformats.org/officeDocument/2006/relationships'
 PR='http://schemas.openxmlformats.org/package/2006/relationships'
 CT='http://schemas.openxmlformats.org/package/2006/content-types'
+MC='http://schemas.openxmlformats.org/markup-compatibility/2006'
+P14='http://schemas.microsoft.com/office/powerpoint/2010/main'
 N={'p':P,'a':A,'r':R,'pr':PR}
 PROMISES_SECTION=object()
 OVERVIEW_BODY_HEIGHT = 4_059_000
@@ -19,7 +22,7 @@ ATTENTION_ROW_HEIGHT = 396_000
 ATTENTION_THREE_LINE_HEIGHT = 504_000
 ATTENTION_CELL_MARGIN = 18_000
 ATTENTION_MAX_ROWS = 10
-for k,v in [('p',P),('a',A),('r',R)]: ET.register_namespace(k,v)
+for k,v in [('p',P),('a',A),('r',R),('p14',P14)]: ET.register_namespace(k,v)
 
 def xml(data): return ET.fromstring(data)
 def source_count_label(count):
@@ -33,8 +36,51 @@ def product_title(shape, value):
         size=max(1400,min(2800,round(2800*45/len(text))))
         for props in shape.findall('.//a:rPr',N): props.set('sz',str(size))
 
+
+def owner_badge(shape,value):
+    """Keep the right edge fixed and give the owner label its own width."""
+    from .typography import measured_width
+    from .detail_widgets import badge_text_width
+    value=' '.join(str(value).split());replace_text(shape,value)
+    size=8
+    measured=measured_width(value,size,'SB Sans Display Semibold',True)
+    width=(measured*12700 if measured is not None else badge_text_width(value,size)*914400)+144000
+    transform=shape.find('p:spPr/a:xfrm',N)
+    if transform is not None:
+        off=transform.find('a:off',N);extent=transform.find('a:ext',N)
+        if off is not None and extent is not None:
+            right=int(off.get('x'))+int(extent.get('cx'))
+            width=round(min(3*914400,max(int(extent.get('cx')),width)))
+            off.set('x',str(right-width));extent.set('cx',str(width))
+    for prop in shape.findall('.//a:rPr',N):prop.set('sz',str(size*100))
+    for paragraph in shape.findall('p:txBody/a:p',N):
+        props=paragraph.find('a:pPr',N)
+        if props is None:props=ET.Element(f'{{{A}}}pPr');paragraph.insert(0,props)
+        for node in list(props):
+            if node.tag.rsplit('}',1)[-1] in ('spcBef','spcAft'):props.remove(node)
+        for key in ('spcBef','spcAft'):
+            node=ET.Element(f'{{{A}}}{key}');ET.SubElement(node,f'{{{A}}}spcPts',{'val':'0'})
+            order={'lnSpc':0,'spcBef':1,'spcAft':2}
+            index=next((i for i,n in enumerate(props) if order.get(n.tag.rsplit('}',1)[-1],3)>order[key]),len(props))
+            props.insert(index,node)
+    body=shape.find('p:txBody/a:bodyPr',N)
+    if body is not None:
+        body.attrib.update(wrap='none',lIns='72000',rIns='72000',tIns='36000',bIns='36000')
+        for node in list(body):
+            if node.tag.rsplit('}',1)[-1] in ('spAutoFit','normAutofit','noAutofit'):body.remove(node)
+        ET.SubElement(body,f'{{{A}}}noAutofit')
+
 def serial(root):
     data=ET.tostring(root,encoding='utf-8',xml_declaration=True)
+    # LibreOffice writes Requires="p14" on AlternateContent. ElementTree drops
+    # declarations referenced only in attribute values; PowerPoint still needs
+    # this binding even when there are no p14 elements in that branch.
+    needs_p14=any('p14' in node.get(key,'').split() for node in root.iter()
+                  for key in ('Requires',f'{{{MC}}}Ignorable',f'{{{MC}}}MustUnderstand'))
+    if needs_p14 and b'xmlns:p14=' not in data:
+        root=copy.copy(root);root.attrib=dict(root.attrib)
+        root.set('xmlns:p14',P14)
+        data=ET.tostring(root,encoding='utf-8',xml_declaration=True)
     if root.tag in (f'{{{PR}}}Relationships', f'{{{CT}}}Types'):
         data=data.replace(b'xmlns:ns0=',b'xmlns=').replace(b'ns0:',b'')
     return data
@@ -200,7 +246,7 @@ def replace_lines(element,header,products,swatches=None):
     for index,(product,zone) in enumerate(products):
         add_child(ET.Element(f'{{{A}}}br'))
         if index==0: add_child(ET.Element(f'{{{A}}}br'))
-        marker=copy.deepcopy(first); marker.find('a:t',N).text='◉ '
+        marker=copy.deepcopy(first); marker.find('a:t',N).text='● '
         rp=marker.find('a:rPr',N)
         if rp is not None:
             for fill in rp.findall('a:solidFill',N): rp.remove(fill)
@@ -311,7 +357,13 @@ def overview_column_widths(table, ux):
     widths = [int(col.get('w')) for col in table.findall('a:tblGrid/a:gridCol', N)]
     if ux:
         widths[1] += widths.pop(2)
+    else:
+        # Leave room for «потенциальный» in 10 pt Arial with the width reserve.
+        widths[1]-=72000; widths[2]+=72000
     return widths
+
+
+OPINION_GUTTER = 260000
 
 
 def overview_row_layout(item, widths, show_product, ux):
@@ -334,8 +386,8 @@ def overview_row_layout(item, widths, show_product, ux):
     for column, ((value, points), width) in enumerate(zip(values, widths)):
         text = ' '.join(value.split())
         left=63500;right=63500
-        if not ux and column == 1 and item.get('status_record', {}).get('promnenie'):
-            left=260000
+        if column == 1 and status.get('promnenie'):
+            left = OPINION_GUTTER
         if column==len(values)-1 and timing_icons(status) and text:
             left=63500+240000*len(timing_icons(status))
         line_height = round(points * 1.20 * 12700)
@@ -343,7 +395,7 @@ def overview_row_layout(item, widths, show_product, ux):
             lines=text.split();count=len(lines)
         else:
             lines=[text] if text else []
-            count=paragraph_lines(text,points,max(.2,(width-left-right)/914400)) if text else 0
+            count=paragraph_lines(text,points,max(.2,(width-left-right)/914400),bold=column==0) if text else 0
         if column==1 and count>=3:
             height=max(height,ATTENTION_THREE_LINE_HEIGHT)
         required=2*ATTENTION_CELL_MARGIN+count*line_height
@@ -533,8 +585,7 @@ def promise_table(root,rows,index,total,details=False):
         row=copy.deepcopy(prototype);row.set('h',str(row_height))
         for c,v in zip(row.findall('a:tc',N),values):
             replace_text(c,v);pr=c.find('a:tcPr',N)
-            for fill in pr.findall('a:solidFill',N):pr.remove(fill)
-            fill=ET.SubElement(pr,f'{{{A}}}solidFill');ET.SubElement(fill,f'{{{A}}}srgbClr',{'val':'FFFFFF'})
+            set_solid_fill(pr,'FFFFFF')
             for rp in c.findall('.//a:rPr',N):rp.set('sz','900' if details else '1000')
         table.append(row)
     frame.find('p:xfrm/a:ext',N).set('cy',str(int(header.get('h'))+sum(height for _, height in rows)))
@@ -556,6 +607,30 @@ def separator(root,owner,index):
     replace_text(allsh[1],f'{index:02}')
     return root
 
+
+def methodology_layout(root):
+    for cell in root.findall('.//a:tc',N):
+        props=cell.find('a:tcPr',N)
+        if props is not None:props.attrib.update(marT='10000',marB='10000')
+    for frame in root.findall('.//p:graphicFrame',N):
+        rows=frame.findall('.//a:tbl/a:tr',N)
+        for row in rows:
+            if content(row).startswith('Фокус внимания'):row.set('h',str(max(480000,int(row.get('h')))))
+        if rows:
+            extent=frame.find('p:xfrm/a:ext',N)
+            if extent is not None:extent.set('cy',str(sum(int(row.get('h')) for row in rows)))
+    for shape in root.findall('.//p:sp',N):
+        if not content(shape).startswith('Методика определения приоритезации'):continue
+        props=shape.find('p:spPr',N)
+        transform=props.find('a:xfrm',N)
+        if transform is None:
+            transform=ET.Element(f'{{{A}}}xfrm');props.insert(0,transform)
+            ET.SubElement(transform,f'{{{A}}}off',{'x':'334963','y':'225425'})
+            ET.SubElement(transform,f'{{{A}}}ext',{'cx':'11522075','cy':'850000'})
+        else:transform.find('a:ext',N).set('cy','850000')
+        for prop in shape.findall('.//a:rPr',N):prop.set('sz','2800')
+    return root
+
 def recurrence_code(topic):
     duration=topic.get('duration')
     if isinstance(duration,str) and re.fullmatch(r'\d+',duration.strip()): duration=int(duration.strip())
@@ -563,7 +638,7 @@ def recurrence_code(topic):
     comment=topic.get('comment')
     if comment is None:
         comment=next((v for k,v in topic.get('extra',{}).items() if str(k).strip().casefold() in ('комментарий','комментарии')),None)
-    text=re.sub(r'\s+',' ',str(comment or '').strip().casefold())
+    text=re.sub(r'\s+',' ',str('' if comment is None else comment).strip().casefold())
     if duration==1:
         if 'comment' in topic.get('uncached_formulas', []): return None
         if not text: return 'new'
@@ -604,8 +679,7 @@ def table_slide(root,owner,items,page_no,page_total,ux=False):
             elif re.fullmatch(r'Повторяется\s*>\s*3\s*мес\.?',text.strip(),flags=re.IGNORECASE):
                 replace_text(child,'Повторяется 3+ мес.')
             elif text.strip()=='SberUser':
-                replace_text(child,owner)
-                for rp in child.findall('.//a:rPr',N): rp.set('sz','650' if len(owner)>8 else '800')
+                owner_badge(child,owner)
     frame=root.find('.//p:graphicFrame',N);table=frame.find('.//a:tbl',N)
     widths = overview_column_widths(table, ux)
     legend=collect_legend(root)
@@ -614,6 +688,11 @@ def table_slide(root,owner,items,page_no,page_total,ux=False):
         grid=table.find('a:tblGrid',N);cols=grid.findall('a:gridCol',N)
         cols[1].set('w',str(int(cols[1].get('w'))+int(cols[2].get('w'))));grid.remove(cols[2])
         header_cells=rows[0].findall('a:tc',N);rows[0].remove(header_cells[2])
+    for column,width in zip(table.findall('a:tblGrid/a:gridCol',N),widths):column.set('w',str(width))
+    # Match the detail header and keep «Повторяемость» on one line in Arial.
+    for cell,lines in zip(rows[0].findall('a:tc',N)[-3:],(['Повторяемость'],['Контроль'],['Срок','митигации'])):
+        set_overview_cell(cell,lines,10,152400)
+        for props in cell.findall('.//a:rPr',N):props.set('b','1')
     for row in rows[1:]: table.remove(row)
     spans={};start=0
     while start<len(items):
@@ -655,14 +734,13 @@ def table_slide(root,owner,items,page_no,page_total,ux=False):
                 font.set('typeface','SB Sans Display Light')
         if timing_icons(status) and content(cells[-1]).strip():
             cells[-1].find('a:tcPr',N).set('marL',str(63500+240000*len(timing_icons(status))))
-        if not ux and status.get('promnenie'):
-            cells[1].find('a:tcPr', N).set('marL', '260000')
+        if status.get('promnenie'):
+            cells[1].find('a:tcPr', N).set('marL', str(OPINION_GUTTER))
         if row_number in spans and spans[row_number]>1: cells[0].set('rowSpan',str(spans[row_number]))
         elif row_number not in spans: cells[0].set('vMerge','1')
         if not ux:
             zone=cells[2].find('a:tcPr',N)
-            for fill in zone.findall('a:solidFill',N): zone.remove(fill)
-            fill=ET.SubElement(zone,f'{{{A}}}solidFill');ET.SubElement(fill,f'{{{A}}}srgbClr',{'val':{'высокое внимание':'FFD9DD','потенциальный риск':'FFE9BF','наблюдение':'DBECFF'}.get(t['zone'],'EEEEEE')})
+            set_solid_fill(zone,{'высокое внимание':'FFD9DD','потенциальный риск':'FFE9BF','наблюдение':'DBECFF'}.get(t['zone'],'EEEEEE'))
         if row_number==len(items)-1:
             for cell in cells: remove_bottom_border(cell)
         table.append(row)
@@ -692,7 +770,9 @@ def table_slide(root,owner,items,page_no,page_total,ux=False):
         for i,name in enumerate(icons):
             center=timing_start+63500+120000+240000*i if has_text else timing_start+widths[-1]*(i+1)/(len(icons)+1)
             put_icon(name,center)
-        if status.get('promnenie'): put_icon('promnenie',485888+1246136+130000)
+        if status.get('promnenie'):
+            topic_start = int(frame_transform.find('a:off', N).get('x')) + widths[0]
+            put_icon('promnenie', topic_start + OPINION_GUTTER // 2)
     apply_product_borders(table, spans)
     return root
 
@@ -753,6 +833,9 @@ def remove_embedded_objects(root):
                 parent.remove(child)
     if root.find(f'.//{{{P}}}oleObj') is not None:
         raise ValueError('Не удалось удалить встроенный OLE-объект из шаблона')
+    ids={node.get('id') for node in root.findall('.//p:cNvPr',N)}
+    for timing in root.findall('p:timing',N):
+        if any(node.get('spid') not in ids for node in timing.findall('.//p:spTgt',N)):root.remove(timing)
     return root
 
 
@@ -774,8 +857,8 @@ def filtered_rels(data, slide=False):
 
 def make_deck(template, output, state, *, rendered_quotes=None):
     from .detail_widgets import detail_quote_excerpts, detail_source_pages, render_detail
-    from .source_inventory import product_source_rows
-    from .product_metrics import product_signal_summary
+    from .source_inventory import product_source_rows, unique_sources
+    from .product_metrics import report_product_signals
     with ZipFile(template) as source:
         src={i.filename:source.read(i.filename) for i in source.infolist() if not i.is_dir()}
     for needed in ('ppt/slides/slide1.xml','ppt/slides/slide2.xml','ppt/slides/slide3.xml','ppt/slides/slide4.xml','ppt/slides/slide5.xml','ppt/slides/slide6.xml','ppt/slides/slide12.xml','ppt/slides/slide47.xml'):
@@ -812,7 +895,7 @@ def make_deck(template, output, state, *, rendered_quotes=None):
         plans.append((2,lambda r, part=part:summary_continuation(r, part)))
     for i,cards in enumerate(toc_pages,1):
         plans.append((3,lambda r,cards=cards,i=i:contents_slide(r,cards,spans,i,len(toc_pages),high_count)))
-    plans.append((4,lambda r:r))
+    plans.append((4,methodology_layout))
     overview_table = xml(src['ppt/slides/slide6.xml']).find('.//a:tbl', N)
     for group_index,(owner,items) in enumerate(groups.items(),1):
         group_start=len(plans)+1
@@ -830,10 +913,9 @@ def make_deck(template, output, state, *, rendered_quotes=None):
             high=[t for t in product_topics if t.get('zone')=='высокое внимание']
             if not high: continue
             refs=product_source_rows(product_topics,state.get('signals',[]),len(product_owners[product_key(product_topics[0]['product'])])==1)
-            signal_summary=product_signal_summary(product_topics,state.get('signals',[]),len(product_owners[product_key(product_topics[0]['product'])])==1)
-            product_sources=list(dict.fromkeys(str(r.get('source') or '').strip() for r in refs if str(r.get('source') or '').strip()))
-            high_sources = list(dict.fromkeys(str(r['source']).strip() for r in product_source_rows(high, [])
-                                             if str(r.get('source') or '').strip()))
+            signal_summary=report_product_signals(state,product_topics,len(product_owners[product_key(product_topics[0]['product'])])==1)
+            product_sources = unique_sources(refs)
+            high_sources = unique_sources(product_source_rows(high, []))
             product_pages = detail_source_pages(high, high_sources)
             offset = 0
             for i, (part, layout) in enumerate(product_pages):

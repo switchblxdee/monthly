@@ -19,6 +19,12 @@ def install_summary_layout(parts):
     parts[slide_part] = assets.joinpath('summary-slide.xml').read_bytes()
     arrow = 'ppt/media/golos-summary-arrow.svg'
     parts[arrow] = assets.joinpath('summary-arrow.svg').read_bytes()
+    raster = 'ppt/media/golos-summary-arrow.png'
+    parts[raster] = assets.joinpath('summary-arrow.png').read_bytes()
+    root=xml(parts[slide_part])
+    for blip in root.findall('.//a:blip',N):
+        if blip.get(f'{{{R}}}embed')=='rIdSummaryArrow':blip.set(f'{{{R}}}embed','rIdSummaryArrowRaster')
+    parts[slide_part]=serial(root)
 
     rels_part = 'ppt/slides/_rels/slide2.xml.rels'
     rels = xml(parts[rels_part])
@@ -27,12 +33,15 @@ def install_summary_layout(parts):
             rels.remove(relation)
     ET.SubElement(rels, f'{{{PR}}}Relationship', {'Id': 'rIdSummaryArrow', 'Type': R + '/image',
                   'Target': '../media/golos-summary-arrow.svg'})
+    ET.SubElement(rels, f'{{{PR}}}Relationship', {'Id': 'rIdSummaryArrowRaster', 'Type': R + '/image',
+                  'Target': '../media/golos-summary-arrow.png'})
     ET.SubElement(rels, f'{{{PR}}}Relationship', {'Id': 'rIdSummaryMApp', 'Type': R + '/hyperlink',
                   'Target': 'https://mapp.sberbank.ru/sberf1/page/40327', 'TargetMode': 'External'})
     parts[rels_part] = serial(rels)
 
     types = xml(parts['[Content_Types].xml'])
     ET.SubElement(types, f'{{{CT}}}Override', {'PartName': '/' + arrow, 'ContentType': 'image/svg+xml'})
+    ET.SubElement(types, f'{{{CT}}}Override', {'PartName': '/' + raster, 'ContentType': 'image/png'})
     parts['[Content_Types].xml'] = serial(types)
 
 

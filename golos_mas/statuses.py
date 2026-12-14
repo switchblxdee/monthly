@@ -21,7 +21,7 @@ def excel_status(topic, status, warnings):
     status = dict(status)
     if norm(topic.get('control')):
         raw = norm(topic['control'])
-        labels = re.split(r'\s*(?:[,;/&\n]|\s+и\s+)\s*', str(topic['control']).strip())
+        labels = re.split(r'\s*(?:[,;/&\n]|\s+и\s+)\s*', str(topic['control']).strip(), flags=re.IGNORECASE)
         codes = [CONTROL_LABELS.get(norm(label)) for label in labels if norm(label)]
         if None in codes:
             warnings.append(f'{location}: неизвестное значение в столбце «Контроль» ({raw})')

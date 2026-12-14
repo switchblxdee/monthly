@@ -8,7 +8,7 @@ import textwrap
 from .agents import display_signal_count
 from .detail_widgets import detail_pages, detail_quote_excerpts, topic_title
 from .template_render import product_key
-from .source_inventory import product_source_rows
+from .source_inventory import product_source_rows, unique_sources
 from .excerpts import EXCERPT_LENGTHS
 
 NS='xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0" xmlns:presentation="urn:oasis:names:tc:opendocument:xmlns:presentation:1.0"'
@@ -95,7 +95,7 @@ def build_pages(state):
         for product_topics in products.values():
             high = [t for t in product_topics if t['zone'] == 'высокое внимание']
             refs=product_source_rows(high, [])
-            sources=list(dict.fromkeys(str(r['source']) for r in refs if r.get('source')))
+            sources=unique_sources(refs)
             for lines in detail_text_pages(high, sources, product_metrics(product_topics)):
                 pages.append(page(str(product_topics[0]['product']), lines, owner))
     return pages

@@ -5,6 +5,7 @@ from zipfile import ZipFile, BadZipFile
 import xml.etree.ElementTree as ET
 from .template_render import P, A, R, rel_path, part_from_target, forbidden_embedded_parts, product_key
 from .excerpts import MAX_PHRASE_LENGTH, phrase_key
+from .ooxml import drawingml_errors
 
 class QualityAgent:
     def __call__(self,state):
@@ -42,6 +43,8 @@ class QualityAgent:
                     slide=f'ppt/slides/slide{i}.xml'
                     if slide not in names: raise ValueError(f'Не найден {slide}')
                     root=ET.fromstring(deck.read(slide)); rel=rel_path(slide)
+                    if errors:=drawingml_errors(root):
+                        raise ValueError(f'{slide}: {errors[0]}')
                     quote_texts[i]={node.text for node in root.iter(f'{{{A}}}t')}
                     for para in root.iter(f'{{{A}}}p'):
                         children=list(para)
@@ -86,7 +89,7 @@ class QualityAgent:
         for entry in owners_by_product.values():
             if len(entry['owners'])>1:
                 warnings.append(f"{entry['ref']}: одно название продукта встречается у нескольких владельцев; в общем количестве названий продукт учтён один раз")
-        from .product_metrics import product_metrics, product_signal_values, product_signal_summary
+        from .product_metrics import product_metrics, product_signal_values, report_product_signals
         from .source_inventory import product_source_rows
         products={}
         for topic in state['topics']:
@@ -98,7 +101,7 @@ class QualityAgent:
                 warnings.append(f"{topics[0]['sheet']}!{topics[0]['row']}: источники дополнены по названию продукта; связи отдельных обращений с темами не предполагаются")
             if len(product_signal_values(topics)) > 1:
                 warnings.append(f"{topics[0]['sheet']}!{topics[0]['row']}: конфликт значений в столбце «Количество сигналов по продукту»")
-            signal_count=product_signal_summary(topics,state.get('signals',[]),len(owners_by_product.get(product,{}).get('owners',set()))<=1)
+            signal_count=report_product_signals(state,topics,len(owners_by_product.get(product,{}).get('owners',set()))<=1)
             if signal_count['value'] is None and any(t.get('zone')=='высокое внимание' for t in topics):
                 warnings.append(f"{topics[0]['sheet']}!{topics[0]['row']}: достоверный итог сигналов отсутствует ({signal_count['basis']}); показан прочерк, причины указаны в product_sources.signal_count")
             for field,detail in product_metrics(topics).items():

@@ -5,6 +5,20 @@ import re
 def product_identity(value):
     return re.sub(r'\s+',' ',str(value or '').strip().casefold().replace('ё','е'))
 
+def source_label(record):
+    return ' '.join(str(record.get('source') or '').split())
+
+
+def unique_sources(records):
+    """Match the Summary key and preserve first spelling, order and all raw references."""
+    labels = {}
+    for record in records:
+        name = source_label(record)
+        if name:
+            labels.setdefault(product_identity(name), name)
+    return list(labels.values())
+
+
 def compatible_owner(topic, record):
     owner = product_identity(topic.get('owner'))
     record_owner = product_identity(record.get('owner'))
@@ -34,12 +48,14 @@ def product_source_rows(topics, signals, allow_product_lookup=True):
 class SourceInventory:
     def __call__(self, state):
         sheets = defaultdict(lambda: {'rows': 0, 'sources': Counter(), 'missing_source_rows': 0})
+        labels = defaultdict(dict)
         for record in state.get('signals', []):
             stats = sheets[record['sheet']]
             stats['rows'] += 1
-            name = str(record.get('source') or '').strip()
+            name = source_label(record)
             if name:
-                stats['sources'][name] += 1
+                display = labels[record['sheet']].setdefault(product_identity(name), name)
+                stats['sources'][display] += 1
             else:
                 stats['missing_source_rows'] += 1
         detail = [{'sheet': sheet, 'rows_in_period': s['rows'],

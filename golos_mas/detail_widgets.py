@@ -4,6 +4,7 @@ import math
 import textwrap
 import xml.etree.ElementTree as ET
 from .excerpts import DEFAULT_EXCERPT_LENGTH, EXCERPT_LENGTHS, presentation_phrase, display_phrase, phrase_key
+from .ooxml import set_solid_fill
 
 
 def topic_title(topic):
@@ -47,7 +48,10 @@ def topic_quotes(topic):
     return [f'«{quote["text"]}»' for quote in detail_quote_excerpts(topic)] or ['Комментарий клиента не найден']
 
 
-def paragraph_lines(text, points, width):
+def paragraph_lines(text, points, width, family='SB Sans Display Light', bold=False):
+    from .typography import measured_lines
+    measured=measured_lines(text,points,width,family,bold)
+    if measured is not None:return measured
     lines = 1
     current = 0.0
     space = .35 * points / 72
@@ -81,7 +85,7 @@ def topic_height(topic):
     width = 7.55  # 7.83 inches in the template, with margins and room for font substitution.
     if topic.get('status_record', {}).get('promnenie'):
         width = 7.44
-    title_lines = paragraph_lines(topic_title(topic), 12, width)
+    title_lines = paragraph_lines(topic_title(topic), 12, width,'SB Sans Display Semibold',True)
     quote_lines = sum(paragraph_lines(text, 11, width) for text in topic_quotes(topic))
     status_height = 180_000 + len(detail_status_lines(topic)) * 150_000
     return max(status_height, 180_000 + title_lines * 200_000 + quote_lines * 185_000)
@@ -211,11 +215,17 @@ def detail_source_pages(topics, sources):
             for budget, width, gap in candidate_options:
                 if topic_height(planned_topics[-1]) <= budget:
                     pages = detail_pages(planned_topics, capacity=table_capacity, final_capacity=budget)
+                    # Keep a pair of rows with the footer when one can be moved
+                    # without leaving a singleton, shortening text or adding pages.
+                    if (len(pages) >= 2 and len(pages[-1]) == 1 and len(pages[-2]) >= 3
+                            and topic_height(pages[-2][-1]) + topic_height(pages[-1][0]) <= budget):
+                        pages[-1].insert(0, pages[-2].pop())
                     plans.append((pages, width, gap))
         if plans:
             break
-    # Earlier plans keep longer excerpts. Shorten further only to save a slide.
-    pages, width, gap = min(plans, key=lambda plan: len(plan[0]))
+    # Use the fewest slides first, then prefer multiple rows on the footer
+    # page. The stable tie break keeps longer excerpts and wider source labels.
+    pages, width, gap = min(plans, key=lambda plan: (len(plan[0]), len(plan[0][-1]) == 1))
 
     top = source_top(pages[-1], gap)
     bottom = SOURCE_BOTTOM - SOURCE_ROW_STEP if overflow else SOURCE_BOTTOM
@@ -242,8 +252,16 @@ def render_detail(root, topics, legend, sources, last, product_topics, number_of
     header_flag = None
     frame=root.find('.//p:graphicFrame',N);table=frame.find('.//a:tbl',N)
     old=table.findall('a:tr',N); header=old[0]; prototype=old[1]
+    for cell,lines in zip(header.findall('a:tc',N)[2:],(['Повторяемость'],['Контроль'],['Срок','митигации'])):
+        set_overview_cell(cell,lines,10,152400)
+        for props in cell.findall('.//a:rPr',N):props.set('b','1')
     for row in old[1:]: table.remove(row)
     heights=[topic_height(t) for t in topics]
+    if not last and heights:
+        # Only distribute slack after pagination. The footer page is fixed.
+        spare = round(DETAIL_TABLE_BOTTOM * EMU_PER_INCH) - DETAIL_TABLE_FIXED_HEIGHT - sum(heights)
+        padding = max(0, min(360000, spare // len(heights)))
+        heights = [height + padding for height in heights]
     table_height=int(header.get('h'))+sum(heights)
     frame.find('p:xfrm/a:ext',N).set('cy',str(table_height))
     if not topics: tree.remove(frame)
@@ -357,11 +375,8 @@ def render_detail(root, topics, legend, sources, last, product_topics, number_of
 
         elif txt=='SberUser':
             owner = str(first.get('owner') or '')
-            replace_text(child, owner)
-            for props in child.findall('.//a:rPr', N):
-                props.set('sz', str(max(600, min(800, 7200 // max(1, len(owner))))))
-            body = child.find('p:txBody/a:bodyPr', N)
-            if body is not None: body.set('wrap', 'none')
+            from .template_render import owner_badge
+            owner_badge(child,owner)
         elif txt=='1': number_template=copy.deepcopy(child);tree.remove(child)
         elif txt.startswith('Карточка ОС') or txt.startswith('чат «Почта для SberOS') or txt.startswith('чат «SberOS') or txt.startswith('Открытый диалог'):
             if source_template is None: source_template=copy.deepcopy(child)
@@ -373,6 +388,10 @@ def render_detail(root, topics, legend, sources, last, product_topics, number_of
                 if off is not None: off.set('y', str(heading_y))
         elif 'приложении к дайджесту' in txt:
             if not last: tree.remove(child);continue
+            # Change only the static notice marker, before inserting any source
+            # badges. A later font pass must never rewrite user-supplied values.
+            for text in child.findall('.//a:t',N):
+                if (text.text or '').startswith('✱ Детализацию'):text.text='*'+text.text[1:]
             notice_offset = child.find('p:spPr/a:xfrm/a:off', N)
             for props in child.findall('.//a:rPr',N):
                 fills=props.findall('a:solidFill',N)
@@ -426,12 +445,17 @@ def render_detail(root, topics, legend, sources, last, product_topics, number_of
             props.set('sz', str(size))
         for paragraph in shape.findall('.//a:pPr', N):
             paragraph.set('algn', 'ctr')
+            paragraph.set('fontAlgn','ctr')
             paragraph.set('marL', '0')
             paragraph.set('marR', '0')
             paragraph.set('indent', '0')
             for node in list(paragraph):
                 if node.tag.endswith(('}lnSpc', '}spcBef', '}spcAft')):
                     paragraph.remove(node)
+            for index,(key,value) in enumerate((('lnSpc','100000'),('spcBef','0'),('spcAft','0'))):
+                node=ET.Element(f'{{{A}}}{key}')
+                ET.SubElement(node,f'{{{A}}}{"spcPct" if key=="lnSpc" else "spcPts"}',{'val':value})
+                paragraph.insert(index,node)
 
     for badge in tree.findall('p:sp', N):
         x, y = position(badge)
@@ -511,8 +535,7 @@ def render_detail(root, topics, legend, sources, last, product_topics, number_of
             replace_text(cell,'')
             props=cell.find('a:tcPr',N)
             if props is None: props=ET.SubElement(cell,f'{{{A}}}tcPr')
-            for fill in props.findall('a:solidFill',N): props.remove(fill)
-            fill=ET.SubElement(props,f'{{{A}}}solidFill');ET.SubElement(fill,f'{{{A}}}srgbClr',{'val':'FFFFFF'})
+            set_solid_fill(props,'FFFFFF')
             if index==len(topics)-1: remove_bottom_border(cell)
         replace_text(cells[1],topic_title(topic))
         title_properties=cells[1].findall('.//a:rPr',N)

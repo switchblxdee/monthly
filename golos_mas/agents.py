@@ -10,8 +10,8 @@ from pathlib import Path
 from datetime import date, datetime
 from openpyxl import load_workbook
 from openpyxl.utils.cell import column_index_from_string, get_column_letter
-from .periods import parse_month, previous_month, discover_priority_sheet, dated_priority_months, format_period, priority_sheet_period
-from .source_inventory import compatible_owner
+from .periods import parse_month, previous_month, discover_priority_sheet, dated_priority_months, format_period, priority_sheet_period, validate_previous_sheet
+from .source_inventory import compatible_owner, unique_sources
 from .workbook_input import readable_workbook
 from .excerpts import presentation_excerpt, display_phrase, phrase_key, clean_customer_text, customer_messages
 
@@ -171,6 +171,7 @@ def sheet_rows(ws, kind, warnings=None, override=None, skipped_refs=None, raw_ws
                     missing=[key for key in ('product','topic') if not norm(val(key))]
                     skipped_refs.append({'sheet':ws.title,'row':index,'kind':kind,'missing_fields':missing,
                                          '_empty_key_fields':[key for key in missing if val(key) is None],
+                                         '_detail_product':norm(val('product')) if kind=='detail' else '',
                                          '_detail_month':month_of(val('date')) if kind=='detail' else None})
             continue
         record = {k: val(k) for k in columns}
@@ -295,6 +296,8 @@ class ExcelAgent:
                 raise ValueError(f'Нет листа предыдущего периода {previous!r}')
             if previous==current:
                 raise ValueError('Листы текущего и предыдущего периодов должны различаться')
+            if previous:
+                validate_previous_sheet(current, previous, target)
             configured=state.get('detail_sheets')
             if configured is not None:
                 if not isinstance(configured,list) or any(not isinstance(name,str) or name not in wb.sheetnames for name in configured):
@@ -330,17 +333,25 @@ class ExcelAgent:
             wb.close()
         annotate_skipped_key_formulas(path,skipped_rows,columns_by_sheet,warnings)
         skipped_detail = []
+        incomplete_products = defaultdict(list)
         for row in skipped_rows:
+            product = row.pop('_detail_product', '')
             row_month = row.pop('_detail_month', None)
             if row['kind']=='detail' and (not target or row_month in (None, target)):
-                skipped_detail.append({'sheet':row['sheet'],'row':row['row']})
+                reference = {'sheet': row['sheet'], 'row': row['row']}
+                skipped_detail.append(reference)
+                if product:
+                    incomplete_products[product].append({**reference, 'reason': 'missing_topic'})
         date_filter=None
         if target:
             kept=[];unknown=[];other=[]
             for record in signals:
                 month=month_of(record.get('date'))
                 if month==target: kept.append(record)
-                elif month is None: unknown.append({'sheet':record['sheet'],'row':record['row']})
+                elif month is None:
+                    reference = {'sheet': record['sheet'], 'row': record['row']}
+                    unknown.append(reference)
+                    incomplete_products[norm(record['product'])].append({**reference, 'reason': 'unknown_date'})
                 else: other.append({'sheet':record['sheet'],'row':record['row'],'month':month})
             if unknown: warnings.append(f'Исключено {len(unknown)} записей: дата отсутствует или не распознана')
             date_filter={'report_month':target,'kept_rows':len(kept),'other_month_rows':len(other),
@@ -359,6 +370,7 @@ class ExcelAgent:
         return {'topics':topics,'previous_topics':old,'signals':signals,'warnings':warnings,
                 'report_month':target,'period':state.get('period') or (format_period(target) if target else None),
                 'current_sheet':current,'previous_sheet':previous,'detail_sheets':detail,
+                'incomplete_products': dict(incomplete_products),
                 'source_columns':source_columns,'date_filter':date_filter,'skipped_rows':skipped_rows}
 
 
@@ -492,10 +504,13 @@ class EvidenceAgent:
                                     'likes_for_ordering':r['likes'] if valid_signal(r.get('likes')) else 0} for r in unique]
             t['quote_text_rows']=len(valid)
             t['quote_candidate_count']=len(t['quote_candidates'])
-            t['quote_model_max_calls_unlimited']=maximum_quote_model_calls(t['quote_candidate_count'],final_limit=state.get('max_quotes_per_topic',3))
+            t['quote_model_max_calls_unlimited'] = (
+                maximum_quote_model_calls(t['quote_candidate_count'], final_limit=state.get('max_quotes_per_topic', 3))
+                if t.get('zone') == 'высокое внимание' else 0
+            )
             t['quotes']=t['quote_candidates'][:3]
             t['quote_selection']='likes'
-            t['sources']=list(dict.fromkeys(str(r['source']).strip() for r in t['matches'] if r.get('source')))
+            t['sources']=unique_sources(t['matches'])
             topics.append(t)
         for sheet,row in sorted(invalid_likes):
             warnings.append(f'{sheet}!{row}: некорректное число лайков; при отборе цитат использован ноль')
@@ -516,7 +531,7 @@ class QuoteSelectionAgent:
         topics=[];warnings=list(state.get('warnings',[]))
         for source in state['topics']:
             t=dict(source); candidates=t.get('quote_candidates',[])
-            if t['zone'] not in ('высокое внимание','UX') or not candidates:
+            if t['zone'] != 'высокое внимание' or not candidates:
                 topics.append(t);continue
             limit=self.max_candidates or len(candidates)
             pool=candidates[:limit]
@@ -590,7 +605,7 @@ class QuoteLimitAgent:
         topics=[];warnings=list(state.get('warnings',[]));product_phrases=defaultdict(set)
         for item in state['topics']:
             topic=dict(item);quotes=topic.get('quotes',[])
-            omitted=quotes[limit:] if topic.get('zone') in ('высокое внимание','UX') else []
+            omitted=quotes[limit:] if topic.get('zone') == 'высокое внимание' else []
             topic['quote_limit']=limit
             topic['omitted_quote_references']=[{'sheet':q['sheet'],'row':q['row']} for q in omitted]
             if omitted:
@@ -665,7 +680,7 @@ class CoverageAgent:
                   'selected_quote_rows':len(quoted),
                   'presentation_quote_rows':len(presented),
                   'presentation_quote_references':[{'sheet':sheet,'row':row} for sheet,row in sorted(presented)],
-                  'quote_model_max_calls_unlimited':sum(t.get('quote_model_max_calls_unlimited',0) for t in state['topics'] if t.get('zone') in ('высокое внимание','UX')),
+                  'quote_model_max_calls_unlimited':sum(t.get('quote_model_max_calls_unlimited',0) for t in state['topics'] if t.get('zone') == 'высокое внимание'),
                   'quote_model_calls_attempted':sum(t.get('quote_selection_stats',{}).get('model_calls',0)+sum(s.get('model_calls',0) for s in t.get('quote_attempt_history',[])) for t in state['topics']),
                   'signal_sum':sum(valid) if valid else None,'numeric_signal_rows':len(valid),
                   'invalid_signal_rows':invalid,'distinct_named_sources':len(sources),

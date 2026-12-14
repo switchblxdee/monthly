@@ -33,6 +33,23 @@ def priority_sheet_period(name):
     return None
 
 
+def validate_previous_sheet(current, previous, report_month):
+    """Check only the date components actually supplied by the two tabs or CLI."""
+    prior = priority_sheet_period(previous)
+    period = parse_month(report_month) if report_month else priority_sheet_period(current)
+    if not prior or not period:
+        return  # Custom sheet names are allowed.
+    year, month = period
+    expected_year = year - (month == 1) if year is not None else None
+    expected_month = month - 1 or 12
+    if prior[1] != expected_month or (
+            prior[0] is not None and expected_year is not None and prior[0] != expected_year):
+        expected = MONTH_FORMS[expected_month - 1][0]
+        if expected_year is not None:
+            expected += f' {expected_year}'
+        raise ValueError(f'Лист {previous!r} не соответствует предыдущему месяцу ({expected})')
+
+
 def dated_priority_months(sheet_names):
     periods = []
     for name in sheet_names:

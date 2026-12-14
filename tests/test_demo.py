@@ -63,7 +63,7 @@ def test_demo_runs_across_all_agents_and_known_counts(tmp_path):
     assert c['priority_topics']==expected['priority_topics'] and c['detail_rows']==expected['detail_rows_after_filter']
     assert c['signal_sum']==expected['sum_signals'] and c['unmatched_detail_rows']==0
     assert p['due_count']==expected['promise_due'] and p['completed_count']==expected['promise_completed'] and p['counts']['postponed']==expected['promise_postponed']
-    assert not state['warnings']
+    assert all(w.startswith('Шрифты не встроены:') for w in state['warnings'])
     with ZipFile(out) as deck:
         cover=deck.read('ppt/slides/slide1.xml').decode()
         assert 'мониторинг обещаний' in cover

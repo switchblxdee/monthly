@@ -142,7 +142,7 @@ def test_invalid_model_output_uses_deterministic_fallback():
     class Stub:
         def invoke(self,messages): return SimpleNamespace(content='{"номера": [999], "цитата": "выдуманный текст"}')
     quote={'text':'Оригинал','sheet':'SW','row':2}
-    topic={'sheet':'P','row':2,'topic':'Ошибка','zone':'UX','quote_candidates':[quote],'quotes':[quote],'quote_selection':'likes'}
+    topic={'sheet':'P','row':2,'topic':'Ошибка','zone':'высокое внимание','quote_candidates':[quote],'quotes':[quote],'quote_selection':'likes'}
     result=QuoteSelectionAgent(Stub(),True)({'topics':[topic],'warnings':[]})
     assert result['topics'][0]['quotes']==[quote] and result['topics'][0]['quote_selection']=='likes_fallback'
     assert result['warnings']

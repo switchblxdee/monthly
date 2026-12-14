@@ -91,6 +91,17 @@ class MonthlySummaryAgent:
                 header += f' ({delta})'
             header += '.'
 
+        # Detail tabs can be a subset. Keep the requested full historical
+        # baseline, but flag owners absent from this month's loaded products.
+        current_products = {norm(r.get('product')) for r in current}
+        loaded_owners = {norm(r.get('owner')) for r in state.get('topics', [])
+                         if norm(r.get('owner')) and (r.get('matches') or norm(r.get('product')) in current_products)}
+        previous_owners = {norm(r.get('owner')) for r in previous if norm(r.get('owner'))}
+        outside_owners = sorted(previous_owners - loaded_owners) if loaded_owners else []
+        if change is not None and outside_owners:
+            warnings.append('Summary: состав направлений различается. В прошлом месяце есть направления, '
+                            'не найденные в текущей детализации (' + ', '.join(outside_owners) +
+                            '). Для дельты взят весь предыдущий лист. Проверьте сопоставимость.')
         if excluded_detail:
             warnings.append('Summary: часть строк детализации не отнесена к отчётному месяцу или пропущена; сравнение и доли опущены.')
         if (previous or excluded_previous) and baseline is None:
@@ -137,6 +148,7 @@ class MonthlySummaryAgent:
             trends.append({'text': line, 'current_rows': theme['current_rows'], 'previous_rows': theme['previous_rows']})
         facts = {'report_month': month, 'sources': {'actual': source_count, 'shown': shown_sources},
                  'products': {'actual': product_count, 'shown': shown_products},
+                 'previous_owners_outside_current_detail': outside_owners,
                  'current_total': total, 'current_complete': complete, 'previous_total': baseline,
                  'delta': ('без изменений' if abs(change) < Fraction(1, 100) else percentage(change)) if change is not None else None,
                  'current_signal_rows': [ref(r) for r in numeric_rows],

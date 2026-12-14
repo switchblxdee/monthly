@@ -40,7 +40,7 @@ class ToolReviewAgent:
         attempts_key = role + '_review_attempts'
         attempt = int(report.get(attempts_key, 0)) + 1
         has_work = (any(not t.get('matches') for t in topics) if role == 'matching' else
-                    any(t.get('zone') in ('высокое внимание', 'UX') and t.get('quote_candidates') for t in topics))
+                    any(t.get('zone') == 'высокое внимание' and t.get('quote_candidates') for t in topics))
         retry_enabled = self.retry_allowed and bool(has_work) and attempt == 1
         warnings = list(report.get('warnings', []))
         decisions = list(report.get('agent_decisions', []))
@@ -58,7 +58,7 @@ class ToolReviewAgent:
             return json.dumps({'topics': len(topics),
                                'without_matches': sum(not t.get('matches') for t in topics),
                                'ambiguous': sum(t.get('match_method') == 'ambiguous' for t in topics),
-                               'without_quotes': sum(t.get('zone') in ('высокое внимание', 'UX') and not t.get('quotes') for t in topics)}, ensure_ascii=False)
+                               'without_quotes': sum(t.get('zone') == 'высокое внимание' and not t.get('quotes') for t in topics)}, ensure_ascii=False)
 
         @tool
         def inspect_topic(number: int) -> str:

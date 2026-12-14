@@ -60,6 +60,10 @@ def main():
     p.add_argument('--promises-json',help='Необязательный снимок реестра обещаний')
     p.add_argument('--statuses-json',help='Дополнительный файл статусов и сроков')
     p.add_argument('--template',help='Исходный PPTX образца для сохранения оформления')
+    p.add_argument('--target-platform',choices=['native','windows','macos','linux'],default='native',help='ОС получателя: windows — Arial и проверка вёрстки; macos/linux — исходные шрифты; native — ОС сборки')
+    p.add_argument('--windows-ready',action='store_true',help='Синоним --target-platform windows')
+    p.add_argument('--keep-sb-sans',action='store_true',help='Для Windows сохранить и встроить SB Sans вместо стандартного Arial')
+    p.add_argument('--font-dir',action='append',dest='font_dirs',default=[],help='Дополнительный каталог статических TTF; можно указать несколько раз')
     p.add_argument('--period',help='Название периода на слайдах; по умолчанию из --report-month'); p.add_argument('--output',required=True)
     p.add_argument('--gigachat-match',action='store_true',help='Сопоставлять темы через внутренний GigaChat')
     p.add_argument('--gigachat-max-candidates',type=int,default=0,help='Лимит уникальных обращений на тему: 0 — без лимита')
@@ -67,6 +71,13 @@ def main():
     p.add_argument('--gigachat-quotes',action='store_true',help='Отправлять маскированные обращения во внутренний GigaChat для выбора цитат')
     p.add_argument('--gigachat',action='store_true',help='Разрешить запросы к внутреннему GigaChat для сопоставления тем или выбора цитат')
     args=p.parse_args()
+    from .portable import resolve_target_platform
+    args.target_platform = resolve_target_platform(args.target_platform, args.windows_ready)
+    args.windows_ready=args.target_platform=='windows'
+    if args.font_dirs and not args.windows_ready:p.error('--font-dir требует --windows-ready')
+    if args.keep_sb_sans and not args.windows_ready:p.error('--keep-sb-sans используется с --target-platform windows')
+    from .portable import WindowsFontPreflight
+    font_state={'windows_ready':args.windows_ready,'target_platform':args.target_platform,'windows_font_policy':'sb-sans' if args.keep_sb_sans else 'standard','font_dirs':args.font_dirs,'template':args.template}
     if args.gigachat_max_candidates<0: p.error('--gigachat-max-candidates должен быть неотрицательным')
     if args.gigachat_max_candidates and not args.gigachat_quotes: p.error('--gigachat-max-candidates требует --gigachat-quotes')
     if (args.gigachat_quotes or args.gigachat_match) and not args.gigachat: p.error('--gigachat-quotes и --gigachat-match требуют --gigachat')
@@ -85,6 +96,8 @@ def main():
     inputs=[Path(value).resolve() for value in (args.workbook,args.template,args.statuses_json,args.promises_json,args.topic_map_json,args.schema_json) if value]
     if any(path.resolve() in inputs for path in (output_path,audit_path)):
         p.error('Выходная презентация и файл аудита не должны совпадать с исходными файлами')
+    try:font_state.update(WindowsFontPreflight()(font_state))
+    except (OSError,ValueError) as exc:p.error(str(exc))
     llm=None
     if args.gigachat_match or args.gigachat_quotes:
         from .gigachat_config import configuration_error, configured_model, ConnectionConfigurationError
@@ -99,12 +112,24 @@ def main():
     with tempfile.TemporaryDirectory(prefix='.golos-report-', dir=output_path.parent) as workdir:
         staged_deck = Path(workdir) / 'report.pptx'
         staged_audit = Path(workdir) / 'report.audit.json'
-        result=create_graph(llm, use_model_quotes=args.gigachat_quotes, use_model_matching=args.gigachat_match,max_quote_candidates=args.gigachat_max_candidates).invoke({'workbook':args.workbook,'schema_json':args.schema_json,'mau_boundaries':args.mau_boundaries,'template':args.template,'statuses_json':args.statuses_json,'promises_json':args.promises_json,'topic_map_json':args.topic_map_json,'current_sheet':args.current_sheet,'previous_sheet':args.previous_sheet,'auto_previous':not args.no_previous,'detail_sheets':args.detail_sheets,'period':args.period,'report_month':args.report_month,'infer_period':True,'max_quotes_per_topic':args.max_quotes_per_topic,'output':str(staged_deck)})
+        from .portable import CompatibilityError
+        from .font_embedding import FontEmbeddingError
+        try:
+            result=create_graph(llm, use_model_quotes=args.gigachat_quotes, use_model_matching=args.gigachat_match,max_quote_candidates=args.gigachat_max_candidates).invoke({**font_state,'workbook':args.workbook,'schema_json':args.schema_json,'mau_boundaries':args.mau_boundaries,'template':args.template,'statuses_json':args.statuses_json,'promises_json':args.promises_json,'topic_map_json':args.topic_map_json,'current_sheet':args.current_sheet,'previous_sheet':args.previous_sheet,'auto_previous':not args.no_previous,'detail_sheets':args.detail_sheets,'period':args.period,'report_month':args.report_month,'infer_period':True,'max_quotes_per_topic':args.max_quotes_per_topic,'output':str(staged_deck)})
+        except CompatibilityError as exc:
+            with tempfile.NamedTemporaryFile(prefix='golos-failed-check-',suffix='.json',dir=output_path.parent,mode='w',encoding='utf-8',delete=False) as diagnostic:
+                json.dump({'native_powerpoint_windows':{'verified':False},'failure':str(exc),**exc.report},diagnostic,ensure_ascii=False,indent=2)
+            p.exit(2,f'{exc} Диагностика: {diagnostic.name}; {usage.format_summary()}\n')
+        except (FontEmbeddingError, ValueError) as exc:
+            p.exit(2,f'{exc} {usage.format_summary()}\n')
         with open(staged_audit, 'x', encoding='utf8', opener=_private_file) as handle:
             json.dump(audit_payload(result, args.schema_json), handle, ensure_ascii=False, indent=2, default=str)
         publish_report(staged_deck, staged_audit, output_path, audit_path)
     print(f"Готово: {output_path}; слайдов: {result['slide_count']}; предупреждений: {len(result['warnings'])}; "
           f"аудит: {audit_path}; {usage.format_summary()}")
+    compatibility=result.get('compatibility',{})
+    print(f'Профиль PPTX: {compatibility.get("profile","standard")}; встроенных начертаний: {len(compatibility.get("embedded_fonts",[]))}; проверка настоящим PowerPoint на Windows: ещё не выполнена.')
+    if compatibility.get('missing_custom_fonts'):print('Для Windows не встроены шрифты: '+', '.join(compatibility['missing_custom_fonts'])+'. Для стандартного Arial используйте --target-platform windows; для встраивания SB Sans добавьте --keep-sb-sans --font-dir /путь/к/SB-Sans.')
 
 
 def _private_file(path, flags):
@@ -129,9 +154,9 @@ def publish_report(staged_deck, staged_audit, output_path, audit_path):
 
 
 def audit_payload(result, schema_json):
-    from .product_metrics import product_metrics, product_signal_values, product_signal_summary
+    from .product_metrics import product_metrics, product_signal_values, report_product_signals
     from .template_render import product_key, recurrence_code
-    from .source_inventory import product_source_rows
+    from .source_inventory import product_source_rows, unique_sources
 
     source_columns = result.get('source_columns', {})
     audit_topics=[]
@@ -167,14 +192,18 @@ def audit_payload(result, schema_json):
             'references': product_source_rows(topics, result.get('signals', []), len(owners_by_product[product]) == 1),
             'high_attention_references': product_source_rows(high, []),
             'product_signal_values': product_signal_values(topics),
-            'signal_count':product_signal_summary(topics,result.get('signals',[]),len(owners_by_product[product])==1),
+            'signal_count':report_product_signals(result,topics,len(owners_by_product[product])==1),
         })
-        summary=product_sources[-1]['signal_count']
+        product_entry = product_sources[-1]
+        product_entry['source_count'] = len(unique_sources(product_entry['references']))
+        product_entry['high_attention_sources'] = unique_sources(product_entry['high_attention_references'])
+        summary=product_entry['signal_count']
         field='product_signal_count' if summary['basis']=='priority_column' else 'signal'
         for ref in summary['references']+summary['invalid_references']:
-            letter=source_columns.get(ref['sheet'],{}).get(field)
+            key = {'unknown_date': 'date', 'missing_topic': 'topic'}.get(ref.get('reason'), field)
+            letter=source_columns.get(ref['sheet'],{}).get(key)
             if letter: ref['cell']=f"{letter}{ref['row']}"
-    return {'presentation_sha256':digest,'warnings':result['warnings'],'agent_decisions':result.get('agent_decisions',[]),'source_inventory':result.get('source_inventory'),'source_columns':source_columns,'product_metrics':metrics_audit,'product_sources':product_sources,'topics':audit_topics,'rendered_quotes':result.get('rendered_quotes'),'slide_count':result['slide_count'],'promise_report':result.get('promise_report'),'coverage':result.get('coverage'),'date_filter':result.get('date_filter'),'skipped_rows':result.get('skipped_rows',[]),'narrative':result.get('narrative',''),'narrative_sources':result.get('narrative_sources',[]),'monthly_summary':result.get('monthly_summary'),'source_sheets':{'current':result.get('current_sheet'),'previous':result.get('previous_sheet'),'detail':result.get('detail_sheets'),'schema':schema_json}}
+    return {'compatibility':result.get('compatibility'),'presentation_sha256':digest,'warnings':result['warnings'],'agent_decisions':result.get('agent_decisions',[]),'source_inventory':result.get('source_inventory'),'source_columns':source_columns,'product_metrics':metrics_audit,'product_sources':product_sources,'topics':audit_topics,'rendered_quotes':result.get('rendered_quotes'),'slide_count':result['slide_count'],'promise_report':result.get('promise_report'),'coverage':result.get('coverage'),'date_filter':result.get('date_filter'),'skipped_rows':result.get('skipped_rows',[]),'narrative':result.get('narrative',''),'narrative_sources':result.get('narrative_sources',[]),'monthly_summary':result.get('monthly_summary'),'source_sheets':{'current':result.get('current_sheet'),'previous':result.get('previous_sheet'),'detail':result.get('detail_sheets'),'schema':schema_json}}
 
 
 if __name__=='__main__': main()

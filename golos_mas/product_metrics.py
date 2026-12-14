@@ -23,6 +23,17 @@ def product_signal_values(topics):
     return values
 
 
+def report_product_signals(state, topics, allow_product_lookup):
+    """Keep PPTX badges, QA warnings and audit in sync for incomplete workbooks."""
+    from .source_inventory import product_identity
+    result = product_signal_summary(topics, state.get('signals', []), allow_product_lookup)
+    missing = state.get('incomplete_products', {}).get(product_identity(topics[0]['product']), [])
+    if missing and result['basis'] in ('detail_rows', 'incomplete_detail_rows', 'missing'):
+        return {**result, 'value': None, 'basis': 'incomplete_detail_rows',
+                'invalid_references': result['invalid_references'] + missing}
+    return result
+
+
 def product_signal_summary(topics, signals=(), allow_product_lookup=True):
     """Use the explicit total, or sum every unique, valid detail row for the product."""
     from .agents import valid_signal

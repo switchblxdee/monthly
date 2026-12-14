@@ -5,7 +5,10 @@ build-backend = "setuptools.build_meta"
 name = "golos-it-mas"
 dynamic = ["version"]
 requires-python = ">=3.10"
-dependencies = ["openpyxl>=3.1,<4", "langgraph>=1,<2", "langchain-gigachat>=0.5,<0.6"]
+dependencies = ["openpyxl>=3.1,<4", "langgraph>=1,<2", "langchain-gigachat>=0.5,<0.6",
+                "fonttools>=4.50,<5; sys_platform == 'win32'"]
+[project.optional-dependencies]
+portable = ["fonttools>=4.50,<5"]
 [project.scripts]
 golos-it = "golos_mas.cli:main"
 golos-it-create-demo = "golos_mas.demo:main"
@@ -13,6 +16,7 @@ golos-it-inspect-workbook = "golos_mas.inspect_workbook:main"
 golos-it-check-gigachat = "golos_mas.diagnostics:main"
 golos-it-verify = "golos_mas.verify:main"
 golos-it-extract-icons = "golos_mas.icons:main"
+golos-it-check-pptx = "golos_mas.compatibility:main"
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 
@@ -20,4 +24,4 @@ testpaths = ["tests"]
 version = {attr = "golos_mas.__version__"}
 
 [tool.setuptools.package-data]
-golos_mas = ["assets/*.xml", "assets/*.svg"]
+golos_mas = ["assets/*.xml", "assets/*.svg", "assets/*.png"]
